@@ -1,6 +1,46 @@
 # Integrate an application
 
-For an AI-assisted integration, open **Integration → Copy integration prompt** in the owner dashboard and paste it into the agent working on your app. Preview the full contract before copying. The prompt uses the current dashboard origin (the Railway deployment serves the dashboard and public API together) and contains no secrets. If you run separate dashboard/API domains, replace `GATEWAY_URL` with the public API origin. Supply the app API key and webhook signing secret through your app's backend secret store separately.
+## Connect a coding agent
+
+Open **Integration → MCP server for coding agents** in the owner dashboard. Copy the URL or the command for your client. The server provides public documentation, server-side JavaScript examples and synthetic tests through Streamable HTTP. It has no access to orders, keys, balances or payment operations. Never pass real order data, checkout URLs or credentials in a tool call. Your application's backend still needs its own secrets.
+
+| Environment | MCP endpoint | Backend `GATEWAY_URL` |
+| --- | --- | --- |
+| Sandbox | `https://gateway.byle.me/mcp` | `https://payment.byle.me` |
+| Live | `https://live-gateway.byle.me/mcp` | `https://live-payment.byle.me` |
+
+Start with sandbox. Choose the command for your client.
+
+**[Codex](https://developers.openai.com/codex/mcp/)**
+
+```sh
+codex mcp add byle-gateway --url https://gateway.byle.me/mcp
+```
+
+**[Claude Code](https://code.claude.com/docs/en/mcp)**
+
+```sh
+claude mcp add --transport http byle-gateway https://gateway.byle.me/mcp
+```
+
+Open a new agent session and ask it to use `byle_get_integration_guide` to implement MMQR in the current project. Clients that support prompts can also run `byle_integrate_mmqr`. **Copy integration prompt** in the dashboard works without MCP.
+
+| Tool | Example arguments | Result |
+| --- | --- | --- |
+| `byle_get_integration_guide` | `{"topic":"payments"}` | API and checkout origins plus a section of the implementation guide. Use `{}` for the full guide. |
+| `byle_get_code_example` | `{"example":"webhook"}` | Node.js examples for `payments`, `webhook` or `checkout`. |
+| `byle_validate_payment_request` | `{"request":{"orderId":"test-1","amount":25000}}` | Checks synthetic input. Add `previous` with the original body to detect conflicting retries or changed IDs. |
+| `byle_get_test_fixture` | `{"scenario":"duplicate"}` | Frozen clock, exact bytes and signed headers for local tests. Use only the public fixture key in isolated tests. |
+
+Fixture scenarios cover `success`, `duplicate`, `stale`, `tampered`, `amount_mismatch`, `late_pending` and `refunded`. Never configure the fixture key on a deployed endpoint. Resources under `byle://integration/` cover `setup`, `payments`, `checkout`, `webhooks` and `tests`.
+
+### Verify the connection
+
+From the gateway repo run `node tests/mcp-smoke.mjs https://gateway.byle.me/mcp` to check discovery, tools, resources, prompt and host mapping without a payment. [Evaluation cases](MCP-evaluation.xml) cover agent reasoning across the tools.
+
+The endpoint accepts MCP POSTs with a 32 KiB body limit and returns HTTP 405 on a plain browser GET. Use the plain URL without query parameters or an Authorization header. The service accepts requests from native clients without an Origin header and checks browser origins against the dashboard. It allows 180 calls per minute per client address per web process. The VPS proxy overwrites X-Forwarded-For. With TRUST_PROXY disabled, callers share the process limit.
+
+For a custom single-origin HTTPS deployment, pass `MCP_PUBLIC_ORIGIN` to the web container as the exact dashboard origin without a trailing slash. Preserve Host and forward `/mcp` to Next.js. For custom split deployments also update `gatewayApiOrigin` in `apps/web/lib/integration-prompt.ts` for the public API host. The built-in Byle environments need no new configuration.
 
 ## 1. Register and protect your key
 

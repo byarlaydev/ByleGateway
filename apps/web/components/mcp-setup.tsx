@@ -1,0 +1,63 @@
+import { Tab, TabGroup, TabList, TabPanel, TabPanels } from "@headlessui/react";
+import { Copy } from "@phosphor-icons/react";
+
+export function McpSetup({ origin, copy }: { origin: string; copy: (text: string) => void }) {
+  const endpoint = `${origin}/mcp`;
+  const options = [
+    {
+      name: "Server URL",
+      hint: "Add a Streamable HTTP server named byle-gateway in your agent’s MCP settings.",
+      value: endpoint,
+      action: "Copy URL",
+    },
+    {
+      name: "Codex",
+      hint: "Run this command in your terminal, then start a new Codex session.",
+      value: `codex mcp add byle-gateway --url ${endpoint}`,
+      action: "Copy command",
+    },
+    {
+      name: "Claude Code",
+      hint: "Run this command from your project folder, then open Claude Code.",
+      value: `claude mcp add --transport http byle-gateway ${endpoint}`,
+      action: "Copy command",
+    },
+  ];
+
+  return (
+    <section className="panel mcp-setup" aria-labelledby="mcp-heading">
+      <div className="card-heading">
+        <h2 id="mcp-heading">MCP server for coding agents</h2>
+        <span className="badge neutral">Read only</span>
+      </div>
+      <p>
+        Your agent can read Byle’s API guide and sample webhook events without a login or API key.
+        The server can’t access your payments.
+      </p>
+      <TabGroup>
+        <TabList className="mcp-tabs" aria-label="MCP setup method">
+          {options.map(({ name }) => (
+            <Tab key={name}>{name}</Tab>
+          ))}
+        </TabList>
+        <TabPanels>
+          {options.map(({ name, hint, value, action }) => (
+            <TabPanel key={name}>
+              <p>{hint}</p>
+              <div className="mcp-snippet">
+                <code>{origin && value}</code>
+                <button className="secondary" disabled={!origin} onClick={() => copy(value)}>
+                  <Copy size={14} aria-hidden /> {action}
+                </button>
+              </div>
+            </TabPanel>
+          ))}
+        </TabPanels>
+      </TabGroup>
+      <p className="mcp-example">
+        After connecting, ask your agent to use <code>byle_get_integration_guide</code> to plan
+        your checkout.
+      </p>
+    </section>
+  );
+}

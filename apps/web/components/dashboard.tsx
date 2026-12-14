@@ -39,7 +39,8 @@ import {
   CreditCard,
 } from "@phosphor-icons/react";
 import { AppTools, AuditLog, MfaSettings, PaymentTimeline, SetupChecklist } from "./gateway-tools";
-import { integrationPrompt } from "../lib/integration-prompt";
+import { gatewayApiOrigin, integrationPrompt } from "../lib/integration-prompt";
+import { McpSetup } from "./mcp-setup";
 import PaymentQr from "./payment-qr";
 import { Summary, money, type Report } from "./report";
 import { Brand } from "./brand";
@@ -269,7 +270,25 @@ export default function Dashboard({ now }: { now: number }) {
     });
   }
 
-  const code = `const response = await fetch(\n  process.env.GATEWAY_URL + '/v1/payments',\n  {\n    method: 'POST',\n    headers: {\n      Authorization: 'Bearer ' + process.env.GATEWAY_KEY,\n      'Content-Type': 'application/json'\n    },\n    body: JSON.stringify({\n      orderId: 'order-1049',\n      amount: 25000,\n      currency: 'MMK'\n    })\n  }\n);\nif (!response.ok) throw new Error('Payment request failed');\nconst payment = await response.json();`;
+  const apiOrigin = gatewayOrigin && gatewayApiOrigin(gatewayOrigin);
+  const code = `// Set GATEWAY_URL=${apiOrigin} on your server
+const response = await fetch(
+  process.env.GATEWAY_URL + '/v1/payments',
+  {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + process.env.GATEWAY_KEY,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      orderId: 'order-1049',
+      amount: 25000,
+      currency: 'MMK'
+    })
+  }
+);
+if (!response.ok) throw new Error('Payment request failed');
+const payment = await response.json();`;
   if (!report)
     return (
       <main className="centered">
@@ -785,6 +804,7 @@ export default function Dashboard({ now }: { now: number }) {
           )}
           {page === "Integration" && (
             <section className="integration-grid">
+              <McpSetup origin={gatewayOrigin} copy={copy} />
               <div className="panel guide agent-prompt">
                 <div className="card-heading">
                   <div>

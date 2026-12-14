@@ -44,6 +44,7 @@ Register an application and copy its key. Your app backend calls `POST /v1/payme
 
 For outgoing notifications, set `WEBHOOK_ALLOWED_HOSTS` to your exact app hostnames (comma-separated). In Applications, open **Keys & webhooks**, enter an HTTPS endpoint, and save its one-time signing secret. Private, loopback, and link-local addresses are blocked; DNS answers are validated and pinned for each request. No Redis or separate message broker is required.
 
+- [Connect an AI coding agent through the read-only MCP server](docs/INTEGRATION.md#connect-a-coding-agent)
 - [Integration walkthrough and webhook verification](docs/INTEGRATION.md)
 - [API reference, filters, checkout, and delivery controls](docs/API.md)
 - [Deployment, secrets, worker behavior, backups, and recovery](docs/OPERATIONS.md)

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<evaluation>
+  <qa_pair>
+    <question>Our cart sells a single product at the whole-kyat price in the success fixture. Use the payment guide and validate candidate totals for order cart-8 at the limit and one unit above it. How many units fit in one payment? Return digits only.</question>
+    <answer>4000</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>The saved request for order inv.7_A was 25000 MMK with description "Annual plan". After a timeout the retry uses the same amount and ID but says "Annual Plan". Validate both the retry alone and against the saved request. If the original record exists, which HTTP status should the backend expect? Return digits only.</question>
+    <answer>409</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Our retry test uses the saved order in the success fixture. Compare the notification’s data.amount with the payment example. Validate a replay with that JSON value, then its integer conversion, against the saved request with no description. What HTTP status does the correctly typed replay return for an existing payment? Return digits only.</question>
+    <answer>201</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Compare the payment example and guide with the success notification. Our importer currently joins the two top-level id fields. To match the payment response's id after checking the event signature, which field in the notification body should it use instead? Return a dotted path without a leading dollar sign.</question>
+    <answer>data.id</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>An embedded checkout opens at creation, 23:52:40 UTC, with the full display window. At 00:04:05 UTC the next day, a reload confirms the payment is still pending with a QR. Use the checkout example and guide to determine how many more seconds downloads may remain enabled if the status stays unchanged. Return digits only.</question>
+    <answer>215</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>In isolated tests of a saved 25000 MMK order, compare the stale, tampered and amount_mismatch fixtures using each frozen test clock and the webhook example. Which scenario passes freshness and signature checks but must fail the amount comparison before fulfillment? Return only the scenario name.</question>
+    <answer>amount_mismatch</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Compare the success, duplicate and refunded fixtures with the webhook guide. Our inbox must collapse repeated deliveries while allowing a later refund for the same payment. Which incoming HTTP header must match the body field used as the unique inbox key? Return only the header name in the guide's capitalization.</question>
+    <answer>Byle-Event-Id</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Our order is still unpaid when QR downloads expire. Two minutes later we receive both deliveries from the duplicate fixture followed by the last delivery from late_pending. Assume all three pass verification and match the order. Apply the checkout and webhook rules. Which gateway status should the app retain? Return the uppercase status only.</question>
+    <answer>SUCCESS</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>A notification was queued just before a signing key rotation. Every delivery in the duplicate fixture failed with a database rollback and 503. One further retry verified with the old key but also rolled back and returned 503. Check the testing and delivery guidance. How many additional automatic attempts remain if failures continue? Return digits only.</question>
+    <answer>7</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>A customer returns after the display window closes. The backend still sees a pending payment, and our webhook was enabled after creation. Compare the checkout guidance, payment example and notification rules. Which route can reconcile this payment with the provider without issuing a new order? Return only the HTTP method and path template with :id as the placeholder.</question>
+    <answer>POST /v1/payments/:id/refresh</answer>
+  </qa_pair>
+</evaluation>

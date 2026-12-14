@@ -251,11 +251,57 @@
   gap: 20px;
   align-items: start;
 }
-.agent-prompt {
+.agent-prompt,
+.mcp-setup {
   grid-column: 1/-1;
 }
-.agent-prompt > p {
+.agent-prompt > p,
+.mcp-setup > p {
   max-width: 80ch;
+}
+.mcp-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  margin: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.mcp-tabs button {
+  min-height: 42px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+  border-bottom: 2px solid transparent;
+}
+.mcp-tabs button:hover,
+.mcp-tabs button[data-selected] {
+  color: var(--blue);
+}
+.mcp-tabs button[data-selected] {
+  border-color: currentColor;
+}
+.mcp-snippet {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--bg);
+  border-radius: 12px;
+  margin-top: 10px;
+  padding: 10px 12px 10px 16px;
+}
+.mcp-snippet code {
+  user-select: all;
+}
+.mcp-snippet button {
+  flex: none;
+}
+.mcp-example {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.mcp-example code {
+  color: var(--ink);
 }
 .guide details {
   margin-top: 16px;
@@ -397,6 +443,11 @@ pre {
   }
 }
 @media (max-width: 700px) {
+  .mcp-snippet {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 14px;
+  }
   .app-main {
     gap: 10px;
   }
