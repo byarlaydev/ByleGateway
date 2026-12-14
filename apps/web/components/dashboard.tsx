@@ -41,6 +41,14 @@ import {
 import { AppTools, AuditLog, MfaSettings, PaymentTimeline, SetupChecklist } from "./gateway-tools";
 import { gatewayApiOrigin, integrationGuide, integrationPrompt } from "../lib/integration-prompt";
 import { McpSetup } from "./mcp-setup";
+import { EnvironmentSwitch } from "./environment-switch";
+import {
+  dashboardPath,
+  defaultRange,
+  environmentForHost,
+  gateways,
+  historyDays,
+} from "../lib/workspace";
 import PaymentQr from "./payment-qr";
 import { Summary, money, type Report } from "./report";
 import { Brand } from "./brand";
@@ -51,7 +59,6 @@ const nav = [
   { label: "Overview", icon: SquaresFour },
   { label: "Transactions", icon: ArrowsLeftRight },
   { label: "Needs attention", icon: WarningCircle },
-  { label: "Applications", icon: Stack },
   { label: "API keys", icon: Key },
   { label: "Integration", icon: BookOpen },
   { label: "Settings", icon: GearSix },
@@ -59,7 +66,7 @@ const nav = [
 const ranges = [
   { value: "7", label: "Last 7 days" },
   { value: "30", label: "Last 30 days" },
-  { value: "365", label: "Last year" },
+  { value: historyDays, label: "Last 365 days" },
 ];
 const statuses = [
   "All statuses",
@@ -96,12 +103,18 @@ async function api(path: string, method = "GET", body?: unknown) {
 }
 
 type Secret = { key: string; app: string };
-export default function Dashboard({ now }: { now: number }) {
-  const [page, setPage] = useState("Overview");
+export default function Dashboard({
+  now,
+  initialPage,
+}: {
+  now: number;
+  initialPage: "Overview" | "Transactions";
+}) {
+  const [page, setPage] = useState<string>(initialPage);
   const [drawer, openDrawer] = useState(false);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("All statuses");
-  const [range, setRange] = useState("7");
+  const [range, setRange] = useState(defaultRange(initialPage));
   const [appFilter, setAppFilter] = useState("all");
   const [adding, setAdding] = useState(false);
   const [revoking, setRevoking] = useState<App | null>(null);
@@ -196,13 +209,18 @@ export default function Dashboard({ now }: { now: number }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [secret, saved]);
 
-  function navigate(label: string) {
+  function navigate(label: string, filters?: { app?: string; days?: string; status?: string }) {
+    const path = dashboardPath(label === "Transactions");
+    if (window.location.pathname + window.location.search !== path)
+      window.history.replaceState(null, "", path);
     setPage(label);
     openDrawer(false);
     setPageIndex(1);
     setError("");
     setSearch("");
-    setStatus("All statuses");
+    setStatus(filters?.status ?? "All statuses");
+    setRange(filters?.days ?? defaultRange(label));
+    setAppFilter(filters?.app ?? "all");
     window.scrollTo(0, 0);
   }
   function showSecret(app: string, key: string) {
@@ -315,6 +333,7 @@ const payment = await response.json();`;
     );
 
   const { apps, configured, total, mode, payments } = report;
+  const environment = gatewayOrigin ? environmentForHost(new URL(gatewayOrigin).host) : null;
   const modeLabel = mode === "live" ? "Live" : mode === "sandbox" ? "Sandbox" : "Setup required";
 
   const sidebar = (
@@ -401,10 +420,14 @@ const payment = await response.json();`;
             <Brand />
           </div>
           <div className="top-actions">
-            <span className={"badge " + (mode === "live" ? "green" : "yellow")}>
-              <i />
-              {modeLabel}
-            </span>
+            {environment && environment === mode ? (
+              <EnvironmentSwitch current={environment} transactions={page === "Transactions"} />
+            ) : (
+              <span className={"badge " + (mode === "live" ? "green" : "yellow")}>
+                <i />
+                {modeLabel}
+              </span>
+            )}
             <button
               title="Integration guide"
               className="icon-button"
@@ -515,20 +538,29 @@ const payment = await response.json();`;
                   end={lastUpdated}
                   showTransactions={
                     overview
-                      ? (value) => {
-                          navigate("Transactions");
-                          setStatus(value);
-                        }
+                      ? (value) =>
+                          navigate("Transactions", { app: appFilter, days: range, status: value })
                       : undefined
                   }
                 />
               )}
               <section className="panel transactions">
                 <div className="table-head">
-                  <h2>
-                    {overview ? "Recent transactions" : "Payments"}{" "}
-                    <span className="count">{money(total)}</span>
-                  </h2>
+                  <div>
+                    <h2>
+                      {overview ? "Recent transactions" : "Payments"}{" "}
+                      <span className="count">{money(total)}</span>
+                    </h2>
+                    {environment === "sandbox" && mode === "sandbox" && (
+                      <a
+                        className="text-link live-history"
+                        href={`https://${gateways.live.host}${dashboardPath(true)}`}
+                        referrerPolicy="no-referrer"
+                      >
+                        View live transactions <ArrowUpRight />
+                      </a>
+                    )}
+                  </div>
                   <div className="table-tools">
                     <label className="search">
                       <MagnifyingGlass />
@@ -626,6 +658,17 @@ const payment = await response.json();`;
                   <div className="empty">
                     <MagnifyingGlass />
                     <h3>No matching payments</h3>
+                    {range !== historyDays && page !== "Needs attention" && (
+                      <button
+                        className="text-link"
+                        onClick={() => {
+                          setRange(historyDays);
+                          setPageIndex(1);
+                        }}
+                      >
+                        Search the last 365 days
+                      </button>
+                    )}
                     {search || status !== "All statuses" || appFilter !== "all" ? (
                       <button
                         className="text-link"
@@ -633,6 +676,7 @@ const payment = await response.json();`;
                           setSearch("");
                           setStatus("All statuses");
                           setAppFilter("all");
+                          setRange(defaultRange(page));
                           setPageIndex(1);
                         }}
                       >
@@ -642,7 +686,7 @@ const payment = await response.json();`;
                       <p>
                         {page === "Needs attention"
                           ? "No issues found for this period."
-                          : "Payments from connected applications will appear here."}
+                          : "No payments in this date range."}
                       </p>
                     )}
                   </div>
@@ -659,7 +703,7 @@ const payment = await response.json();`;
                       : "0 transactions"}
                   </span>
                   {overview ? (
-                    <button className="text-link" onClick={() => setPage("Transactions")}>
+                    <button className="text-link" onClick={() => navigate("Transactions")}>
                       View all transactions <ArrowRight />
                     </button>
                   ) : (
@@ -698,8 +742,8 @@ const payment = await response.json();`;
                       </h2>
                       <button
                         className="icon-button"
-                        onClick={() => navigate("Applications")}
-                        aria-label="View applications"
+                        onClick={() => navigate("API keys")}
+                        aria-label="Manage API keys"
                       >
                         <ArrowUpRight />
                       </button>
@@ -708,15 +752,12 @@ const payment = await response.json();`;
                       <button
                         className="app-shortcut"
                         key={a.id}
-                        onClick={() => {
-                          setAppFilter(a.id);
-                          navigate("Transactions");
-                        }}
+                        onClick={() => navigate("Transactions", { app: a.id })}
                       >
                         <span className="app-icon">{a.name[0]}</span>
                         <span>
                           {a.name}
-                          <small>{money(a.payment_count || 0)} transactions</small>
+                          <small>{money(a.payment_count || 0)} total transactions</small>
                         </span>
                         <CaretRight />
                       </button>
@@ -732,18 +773,16 @@ const payment = await response.json();`;
               )}
             </>
           )}
-          {(page === "Applications" || page === "API keys") && (
+          {page === "API keys" && (
             <section className="panel management">
               <div className="card-heading">
                 <div>
                   <h2>
-                    {page === "Applications" ? "Connected apps" : "Key management"}{" "}
-                    <span className="count">{apps.length}</span>
+                    Connected apps <span className="count">{apps.length}</span>
                   </h2>
                   <p>
-                    {page === "Applications"
-                      ? "Select an app to see its transactions or change webhook settings."
-                      : "Keys are shown once. Rotating or revoking a key ends its access immediately."}
+                    Select an app to view its transactions. Keys are shown once. Rotating or
+                    revoking a key ends its access immediately.
                   </p>
                 </div>
                 <ShieldCheck />
@@ -762,20 +801,11 @@ const payment = await response.json();`;
                   <div className="app-main">
                     <span className="app-icon">{a.name[0]}</span>
                     <div className="app-title">
-                      <button
-                        onClick={() => {
-                          setAppFilter(a.id);
-                          navigate("Transactions");
-                        }}
-                      >
+                      <button onClick={() => navigate("Transactions", { app: a.id })}>
                         {a.name}
                         <ArrowUpRight />
                       </button>
-                      {page === "Applications" ? (
-                        <small>{money(a.payment_count || 0)} transactions</small>
-                      ) : (
-                        <code>{a.key_prefix}••••••••</code>
-                      )}
+                      <code>{a.key_prefix}••••••••</code>
                     </div>
                     <Status status={a.active ? "ACTIVE" : "REVOKED"} />
                     <button
@@ -790,7 +820,7 @@ const payment = await response.json();`;
                     </button>
                   </div>
                   <div className="app-meta">
-                    {page === "Applications" && <code>{a.key_prefix}••••••••</code>}
+                    <span>{money(a.payment_count || 0)} total transactions</span>
                     <span>Created {when(a.created_at)}</span>
                   </div>
                   <AppTools

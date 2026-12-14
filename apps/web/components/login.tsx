@@ -3,8 +3,16 @@ import { useState } from "react";
 import { Field, Input, Label, Button } from "@headlessui/react";
 import { Eye, EyeSlash, LockKey, Fingerprint, ArrowLeft, ShieldCheck } from "@phosphor-icons/react";
 import { Brand, Weave } from "./brand";
+import { EnvironmentSwitch } from "./environment-switch";
+import { dashboardPath, type Environment } from "../lib/workspace";
 
-export default function Login() {
+export default function Login({
+  environment,
+  transactions,
+}: {
+  environment: Environment | null;
+  transactions: boolean;
+}) {
   const [password, setPassword] = useState(""),
     [code, setCode] = useState(""),
     [visible, setVisible] = useState(false),
@@ -31,7 +39,7 @@ export default function Login() {
         setBusy(false);
         return;
       }
-      window.location.replace("/");
+      window.location.replace(dashboardPath(transactions));
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -49,12 +57,19 @@ export default function Login() {
       </section>
       <section className="signin">
         <div className="signin-body">
-          <div className="login-symbol">{mfaRequired ? <Fingerprint /> : <LockKey />}</div>
+          <div className="login-heading">
+            <div className="login-symbol">{mfaRequired ? <Fingerprint /> : <LockKey />}</div>
+            {environment && <EnvironmentSwitch current={environment} transactions={transactions} />}
+          </div>
           <h1>{mfaRequired ? "Verify your sign-in" : "Sign in to your gateway."}</h1>
           <p>
             {mfaRequired
               ? "Enter your 6-digit authenticator code or an unused recovery code."
-              : "Use your owner password to access payments, applications and API keys."}
+              : environment === "sandbox"
+                ? "Sandbox shows test payments only. Choose Live to see real transactions."
+                : environment === "live"
+                  ? "Access live transactions, API keys and webhooks with your owner password."
+                  : "Use your owner password to access payments and API keys."}
           </p>
           <form onSubmit={submit}>
             {mfaRequired ? (

@@ -1,9 +1,11 @@
+import { environmentForHost, gateways } from "./workspace";
+
 // Byle's VPS splits the dashboard/checkout origin from the server-to-server API.
 // A single-origin deployment (e.g. Railway) serves both at the same address.
 export function gatewayApiOrigin(gatewayUrl: string) {
-  const { origin } = new URL(gatewayUrl);
-  if (origin === "https://gateway.byle.me") return "https://payment.byle.me";
-  if (origin === "https://live-gateway.byle.me") return "https://live-payment.byle.me";
+  const { origin, host, protocol } = new URL(gatewayUrl);
+  const environment = environmentForHost(host);
+  if (protocol === "https:" && environment) return gateways[environment].api;
   if (origin === "http://127.0.0.1:3000" || origin === "http://localhost:3000")
     return "http://127.0.0.1:4000";
   return origin;
@@ -19,7 +21,7 @@ Store these variables on the application server.
 - GATEWAY_URL=${gatewayApiOrigin(gatewayUrl)}
 - GATEWAY_KEY=<this application's bg_ API key, supplied through backend secrets>
 - GATEWAY_WEBHOOK_SECRET=<the whsec_ signing secret, supplied through backend secrets>
-Never request secrets in chat, commit them, log them, or expose them in browser/mobile code. Add placeholder entries to the app's environment example. The gateway owner registers this app in Applications and supplies its one-time key securely. Do not use owner credentials or another app's key.
+Never request secrets in chat, commit them, log them, or expose them in browser/mobile code. Add placeholder entries to the app's environment example. The gateway owner registers this app under API keys → Add application and supplies its one-time key securely. Do not use owner credentials or another app's key.
 Use synthetic data for local tests. Start merchant testing in sandbox with its own keys and database. Keep live credentials separate. Never send credentials, customer data or checkout links to the MCP server.`,
 
     payments: `Payment API\nUse Authorization: Bearer GATEWAY_KEY on server requests.
@@ -36,7 +38,7 @@ Use synthetic data for local tests. Start merchant testing in sandbox with its o
 - Provide a working Download QR button while the QR is active. Prefer the gateway hosted checkout, which already implements these UI rules. If building an embedded payment screen, implement and test every rule above.`,
 
     webhooks: `Signed notifications
-- Implement a public HTTPS POST /webhooks/byle endpoint in this app. The owner must add its exact hostname to gateway WEBHOOK_ALLOWED_HOSTS and save the endpoint under Applications → Keys & webhooks. It must be public HTTPS on port 443. Redirects and private addresses are rejected. Do not send MyanMyanPay callbacks directly to this app. The gateway handles provider verification.
+- Implement a public HTTPS POST /webhooks/byle endpoint in this app. The owner must add its exact hostname to gateway WEBHOOK_ALLOWED_HOSTS and save the endpoint under API keys → Keys & webhooks. It must be public HTTPS on port 443. Redirects and private addresses are rejected. Do not send MyanMyanPay callbacks directly to this app. The gateway handles provider verification.
 - Read the exact incoming raw body bytes before JSON parsing, with a 100 KB limit. Headers are Byle-Timestamp (Unix seconds), Byle-Signature (64 hex characters), and Byle-Event-Id. Reject missing/malformed headers and timestamps more than 300 seconds from now. Compute HMAC-SHA256 using GATEWAY_WEBHOOK_SECRET over timestamp + '.' + exact raw body bytes, and compare decoded signatures in constant time. Do not verify a reserialized JSON body. Reject invalid signatures with 401.
 - After verification, parse {"id":"event-uuid","type":"payment.status_changed","createdAt":"ISO timestamp","data":{"id":"payment-uuid","orderId":"order-1049","amount":"25000","currency":"MMK","status":"SUCCESS"}}. Require body id to match Byle-Event-Id and type to equal payment.status_changed. Payment API uses order_id. Notification data uses orderId.
 - In one app-database transaction, deduplicate event.id with a unique constraint, lock the matching local order, verify saved payment id, order ID, amount, and MMK currency, and update/fulfill exactly once only on SUCCESS. Commit event receipt and order changes together. Acknowledge previously processed events with 2xx. Return non-2xx after a processing failure so it retries. For external fulfillment, use the app's durable outbox/idempotent job mechanism. Never trust a redirect, QR display, or browser claim as proof of payment.

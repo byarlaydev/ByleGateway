@@ -97,7 +97,7 @@ For an embedded flow, `payment.qr` is the raw EMVCo string. Render it with your 
 
 1. Add your exact webhook hostname to gateway `WEBHOOK_ALLOWED_HOSTS` and set a separate random `WEBHOOK_ENCRYPTION_KEY`.
 2. Restart the gateway.
-3. In **Applications → Keys & webhooks**, save your HTTPS endpoint.
+3. In **API keys → Keys & webhooks**, save your HTTPS endpoint.
 4. Copy the one-time `whsec_...` secret into **your app’s** backend configuration.
 5. Process events idempotently. Any 2xx acknowledges receipt; non-2xx responses retry.
 

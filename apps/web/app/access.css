@@ -64,6 +64,12 @@
   grid-row: 2;
   width: min(100%, 385px);
 }
+.login-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 22px;
+}
 .login-symbol {
   display: grid;
   place-items: center;
@@ -72,7 +78,6 @@
   border-radius: 17px;
   background: var(--ice);
   color: var(--blue);
-  margin-bottom: 22px;
 }
 .login-symbol svg {
   width: 28px;
@@ -353,8 +358,12 @@ progress::-moz-progress-bar {
   .signin {
     padding: 36px 14px 16px;
   }
-  .login-symbol {
+  .login-symbol,
+  .login-heading:not(:has(.environment-switch)) {
     display: none;
+  }
+  .login-heading {
+    margin-bottom: 16px;
   }
   .signin h1 {
     font-size: clamp(24px, 7.2vw, 30px);

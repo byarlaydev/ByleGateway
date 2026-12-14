@@ -25,6 +25,8 @@ test("the standalone guide contains the integration contract without credentials
   const prompt = integrationGuide("https://gateway.example.org/integration");
   assert.ok(prompt.includes("GATEWAY_URL=https://gateway.example.org\n"));
   for (const contract of [
+    "API keys → Add application",
+    "API keys → Keys & webhooks",
     "POST /v1/payments",
     "GET /v1/payments/:id",
     "raw body bytes",

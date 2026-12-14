@@ -36,13 +36,17 @@ Open <http://127.0.0.1:3000>. You will be redirected to the owner sign-in page. 
 
 For existing installations, back up the database, apply `db:migrate`, and restart the API. The migration adds fields/tables and generates private checkout tokens for older records without deleting payment history. Migration versions are recorded in `gateway_migrations`.
 
+## Find transaction history
+
+[Live transactions](https://live-gateway.byle.me/?view=transactions) and [sandbox transactions](https://gateway.byle.me/?view=transactions) use separate databases and sign-ins. Choose **Live** or **Sandbox** at sign-in or in the dashboard header. Overview defaults to 30 days. Transactions opens the last 365 days and lets you filter by app, status and order. **API keys** lists connected apps, their lifetime transaction counts and their webhook controls.
+
 ## Connect payments and app notifications
 
 Obtain merchant credentials and the API base URL from MyanMyanPay. Set `PUBLIC_API_URL` to your reachable HTTPS API origin without a trailing slash. Configure the provider callback as `PUBLIC_API_URL/webhooks/mmpay`. The official SDK selects sandbox endpoints when either credential contains `_test_`; use separate deployments/databases for sandbox and live operation.
 
 Register an application and copy its key. Your app backend calls `POST /v1/payments`; the response includes `checkout_url` and QR data. Send customers to the hosted URL or render the QR in your own app. Never expose your app key in browser code, and fulfill orders only from a verified payment record or signed notification checked against your order database.
 
-For outgoing notifications, set `WEBHOOK_ALLOWED_HOSTS` to your exact app hostnames (comma-separated). In Applications, open **Keys & webhooks**, enter an HTTPS endpoint, and save its one-time signing secret. Private, loopback, and link-local addresses are blocked; DNS answers are validated and pinned for each request. No Redis or separate message broker is required.
+For outgoing notifications, set `WEBHOOK_ALLOWED_HOSTS` to your exact app hostnames (comma-separated). In **API keys**, open **Keys & webhooks**, enter an HTTPS endpoint, and save its one-time signing secret. Private, loopback, and link-local addresses are blocked; DNS answers are validated and pinned for each request. No Redis or separate message broker is required.
 
 - [Connect an AI coding agent through the read-only MCP server](docs/INTEGRATION.md#connect-a-coding-agent)
 - [Integration walkthrough and webhook verification](docs/INTEGRATION.md)
