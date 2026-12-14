@@ -23,7 +23,7 @@ codex mcp add byle-gateway --url https://gateway.byle.me/mcp
 claude mcp add --transport http byle-gateway https://gateway.byle.me/mcp
 ```
 
-Open a new agent session and ask it to use `byle_get_integration_guide` to implement MMQR in the current project. Clients that support prompts can also run `byle_integrate_mmqr`. **Copy integration prompt** in the dashboard works without MCP.
+Open a new agent session in your project. In **Integration**, choose **Copy integration prompt** and paste it into your agent. You can also run `byle_integrate_mmqr` in a client that supports MCP prompts. Both use the same instructions to fetch the full guide, check the API and checkout origins, adapt the examples and test retries and signed events. For agents without MCP, use **Copy standalone guide**.
 
 | Tool | Example arguments | Result |
 | --- | --- | --- |

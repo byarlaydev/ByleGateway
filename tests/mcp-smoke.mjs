@@ -44,7 +44,12 @@ try {
   const resource = await client.readResource({ uri: "byle://integration/checkout" });
   assert.ok(resource.contents[0].text.includes("PAYMENT POWERED BY MYANMYANPAY"));
   const prompt = await client.getPrompt({ name: "byle_integrate_mmqr" });
-  assert.equal(prompt.messages[0].content.text, guide.guide);
+  const instructions = prompt.messages[0].content.text;
+  assert.ok(instructions.includes(endpoint.href));
+  assert.ok(instructions.includes("GATEWAY_URL=" + guide.apiOrigin + "\n"));
+  for (const tool of tools) assert.ok(instructions.includes(tool.name));
+  assert.ok(guide.guide.includes("POST /v1/payments"));
+  assert.ok(!guide.guide.includes("byle_get_integration_guide"));
   console.log(
     endpoint.href,
     "passed discovery, 4 tools, invalid input, resources, prompt and host mapping",

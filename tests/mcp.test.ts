@@ -60,7 +60,17 @@ test("MCP client discovers only implementation tools, public resources and the s
     ["byle_integrate_mmqr"],
   );
   const { messages } = await client.getPrompt({ name: prompts[0].name });
-  assert.deepEqual(messages[0].content, { type: "text", text: integrationPrompt(sandbox) });
+  const prompt = integrationPrompt(sandbox);
+  assert.deepEqual(messages[0].content, { type: "text", text: prompt });
+  for (const { name } of tools) assert.ok(prompt.includes(name), name);
+  for (const name of scenario.options) assert.ok(prompt.includes('"' + name + '"'), name);
+  const { structuredContent } = await client.callTool({
+    name: guideTool,
+    arguments: { topic: "all" },
+  });
+  const guide = String(structuredContent?.guide);
+  assert.ok(guide.includes("POST /v1/payments"));
+  assert.ok(!guide.includes(guideTool), "the guide must not send agents back to the same tool");
   assert.doesNotMatch(
     JSON.stringify(messages),
     /github\.com|OWNER_TOKEN|bg_[a-f0-9]{32}|whsec_[a-f0-9]{32}/,

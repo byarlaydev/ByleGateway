@@ -1,6 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { gatewayApiOrigin, integrationGuides, integrationPrompt } from "../integration-prompt";
+import {
+  gatewayApiOrigin,
+  integrationGuide,
+  integrationGuides,
+  integrationPrompt,
+} from "../integration-prompt";
 import { examples } from "./examples";
 import { fixtureSchema, scenario, webhookFixture } from "./fixtures";
 
@@ -44,7 +49,6 @@ export function createByleServer(webOrigin: string) {
     },
   );
   const guides = integrationGuides(webOrigin);
-  const prompt = integrationPrompt(webOrigin);
   const apiOrigin = gatewayApiOrigin(webOrigin);
 
   server.registerTool(
@@ -65,7 +69,7 @@ export function createByleServer(webOrigin: string) {
       }),
     },
     async ({ topic }) => {
-      const guide = topic === "all" ? prompt : guides[topic];
+      const guide = topic === "all" ? integrationGuide(webOrigin) : guides[topic];
       return reply(
         { topic, apiOrigin, webOrigin, guide },
         "Payment API " + apiOrigin + "\nCheckout " + webOrigin + "\n\n" + guide,
@@ -153,7 +157,12 @@ export function createByleServer(webOrigin: string) {
         "Inspect the application, integrate Byle, and verify checkout and fulfillment with local tests.",
     },
     async () => ({
-      messages: [{ role: "user" as const, content: { type: "text" as const, text: prompt } }],
+      messages: [
+        {
+          role: "user" as const,
+          content: { type: "text" as const, text: integrationPrompt(webOrigin) },
+        },
+      ],
     }),
   );
   return server;

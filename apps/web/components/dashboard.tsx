@@ -39,7 +39,7 @@ import {
   CreditCard,
 } from "@phosphor-icons/react";
 import { AppTools, AuditLog, MfaSettings, PaymentTimeline, SetupChecklist } from "./gateway-tools";
-import { gatewayApiOrigin, integrationPrompt } from "../lib/integration-prompt";
+import { gatewayApiOrigin, integrationGuide, integrationPrompt } from "../lib/integration-prompt";
 import { McpSetup } from "./mcp-setup";
 import PaymentQr from "./payment-qr";
 import { Summary, money, type Report } from "./report";
@@ -271,6 +271,7 @@ export default function Dashboard({ now }: { now: number }) {
   }
 
   const apiOrigin = gatewayOrigin && gatewayApiOrigin(gatewayOrigin);
+  const prompt = gatewayOrigin && integrationPrompt(gatewayOrigin);
   const code = `// Set GATEWAY_URL=${apiOrigin} on your server
 const response = await fetch(
   process.env.GATEWAY_URL + '/v1/payments',
@@ -813,15 +814,14 @@ const payment = await response.json();`;
                   <button
                     className="secondary"
                     disabled={!gatewayOrigin}
-                    onClick={() => copy(integrationPrompt(gatewayOrigin))}
+                    onClick={() => copy(prompt)}
                   >
                     <Copy size={14} /> Copy integration prompt
                   </button>
                 </div>
                 <p>
-                  Paste this into the AI agent working on your app. It includes this gateway’s URL,
-                  payment API, webhook verification, and testing requirements. Supply your app’s
-                  keys separately through its backend secrets.
+                  Paste this prompt into your connected coding agent. It uses Byle’s MCP tools to
+                  implement MMQR checkout and test signed webhooks with sample data.
                 </p>
                 <details>
                   <summary>Preview prompt</summary>
@@ -829,9 +829,19 @@ const payment = await response.json();`;
                     aria-label="AI agent integration prompt"
                     readOnly
                     rows={16}
-                    value={gatewayOrigin ? integrationPrompt(gatewayOrigin) : ""}
+                    value={prompt}
                   />
                 </details>
+                <p className="mcp-example">
+                  Using an agent without MCP?{" "}
+                  <button
+                    className="text-link"
+                    disabled={!gatewayOrigin}
+                    onClick={() => copy(integrationGuide(gatewayOrigin))}
+                  >
+                    Copy standalone guide
+                  </button>
+                </p>
               </div>
               <div className="panel guide">
                 <span className="step">Step 1</span>

@@ -55,8 +55,8 @@ export function McpSetup({ origin, copy }: { origin: string; copy: (text: string
         </TabPanels>
       </TabGroup>
       <p className="mcp-example">
-        After connecting, ask your agent to use <code>byle_get_integration_guide</code> to plan
-        your checkout.
+        Once connected, copy the integration prompt below or run <code>byle_integrate_mmqr</code> in
+        your agent.
       </p>
     </section>
   );

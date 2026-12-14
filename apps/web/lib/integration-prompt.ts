@@ -47,6 +47,23 @@ Use a frozen test clock with the synthetic webhook fixtures. Include a late paym
   };
 }
 
-export function integrationPrompt(gatewayUrl: string) {
+// Keep the full guide independent so an MCP lookup never returns instructions
+// to call the same tool again.
+export function integrationGuide(gatewayUrl: string) {
   return Object.values(integrationGuides(gatewayUrl)).join("\n\n");
+}
+
+export function integrationPrompt(gatewayUrl: string) {
+  return `Implement and test MyanMyanPay MMQR checkout in this project using the Byle Gateway MCP server.
+
+Use the read-only byle-gateway server at ${new URL(gatewayUrl).origin}/mcp over Streamable HTTP without credentials. If its tools are unavailable, show me how to connect this endpoint before proceeding.
+Use this payment API setting only on the application backend.
+GATEWAY_URL=${gatewayApiOrigin(gatewayUrl)}
+
+1. Call byle_get_integration_guide with {"topic":"all"}. Check that webOrigin and apiOrigin match the URLs above. Inspect the project's existing authentication, orders and payment code.
+2. Call byle_get_code_example with {"example":"payments"}, then repeat for "checkout" and "webhook". Adapt the examples to the project's stack. Implement checkout, order tracking and signed webhook verification. Check ownership and the saved order amount. Fulfill a matching SUCCESS payment exactly once.
+3. Use byle_validate_payment_request with synthetic request and previous objects to test identical retries and conflicting amounts. Call byle_get_test_fixture with {"scenario":"success"}, then repeat for "duplicate", "stale", "tampered", "amount_mismatch", "late_pending" and "refunded". Run each case locally with the supplied frozen clock.
+4. Run the tests and report what passed, any blockers and the webhook URL to register.
+
+Use synthetic data only in MCP calls. Keep GATEWAY_KEY and GATEWAY_WEBHOOK_SECRET in backend secrets. Never share keys, customer data or private checkout links in chat or MCP. Do not create real payments or change live settings.`;
 }

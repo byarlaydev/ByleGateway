@@ -1,9 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { integrationPrompt } from "../apps/web/lib/integration-prompt";
+import { integrationGuide, integrationPrompt } from "../apps/web/lib/integration-prompt";
 
-test("agent prompt uses the deployment origin and contains the integration contract without credentials", () => {
-  const prompt = integrationPrompt("https://gateway.example.org/integration");
+test("the integration prompt uses the matching MCP endpoint and payment API", () => {
+  for (const [web, api] of [
+    ["https://gateway.byle.me", "https://payment.byle.me"],
+    ["https://live-gateway.byle.me", "https://live-payment.byle.me"],
+    ["https://gateway.example.org", "https://gateway.example.org"],
+  ]) {
+    const prompt = integrationPrompt(web + "/integration?private=ignored#secret");
+    assert.ok(prompt.includes(web + "/mcp"));
+    assert.ok(prompt.includes("GATEWAY_URL=" + api + "\n"));
+    assert.ok(prompt.includes('byle_get_integration_guide with {"topic":"all"}'));
+    assert.match(prompt, /without credentials/);
+    assert.match(prompt, /synthetic data only/i);
+    assert.doesNotMatch(
+      prompt,
+      /private=ignored|#secret|bg_[a-f0-9]{32}|whsec_[a-f0-9]{32}|OWNER_TOKEN/,
+    );
+  }
+});
+
+test("the standalone guide contains the integration contract without credentials", () => {
+  const prompt = integrationGuide("https://gateway.example.org/integration");
   assert.ok(prompt.includes("GATEWAY_URL=https://gateway.example.org\n"));
   for (const contract of [
     "POST /v1/payments",
