@@ -1,16 +1,17 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import "@fontsource-variable/dm-sans";
+import "@fontsource-variable/manrope";
 import "./globals.css";
-const inter = Inter({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
+import "./access.css";
+import "./workspace.css";
+import "./tools.css";
 export const metadata: Metadata = {
-  title: "Byle Gateway — Your payments, together",
-  description: "A private payment workspace powered by MyanMyanPay.",
+  title: "Byle Gateway",
+  description: "Manage MMQR payments, applications and webhooks.",
 };
-export default function Layout({
-  children,
-}: Readonly<{ children: React.ReactNode }>) {
+export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={inter.variable}>
+    <html lang="en">
       <body>{children}</body>
     </html>
   );

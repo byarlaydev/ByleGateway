@@ -1,5 +1,15 @@
 "use client";
 import { useEffect, useState } from "react";
+import { Button, Disclosure, DisclosureButton, DisclosurePanel } from "@headlessui/react";
+import {
+  CaretDown,
+  CheckCircle,
+  Clock,
+  LockKey,
+  WarningCircle,
+  ArrowCounterClockwise,
+} from "@phosphor-icons/react";
+import { Brand, Weave } from "./brand";
 import PaymentQr from "./payment-qr";
 import { checkoutRemaining } from "../lib/checkout-window";
 type Payment = {
@@ -16,6 +26,8 @@ type Payment = {
 export default function Checkout({ token }: { token: string }) {
   const [payment, setPayment] = useState<Payment | null>(null),
     [error, setError] = useState(""),
+    [attempt, retry] = useState(0),
+    [lastChecked, setLastChecked] = useState(0),
     [now, setNow] = useState(0),
     [verified, setVerified] = useState(false);
   useEffect(() => {
@@ -23,42 +35,58 @@ export default function Checkout({ token }: { token: string }) {
     let terminal = false;
     let loading = false;
     const controller = new AbortController();
-    const cacheKey = 'byle-checkout-' + token;
-    try {
-      const cached = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
-      if (cached?.currency === 'MMK' && typeof cached.checkout_expires_at === 'string') {
-        setPayment(cached);
-        setNow(Date.now());
-      }
-    } catch {}
+    const cacheKey = "byle-checkout-" + token;
+    if (!attempt)
+      try {
+        const cached = JSON.parse(sessionStorage.getItem(cacheKey) || "null");
+        if (cached?.currency === "MMK" && typeof cached.checkout_expires_at === "string") {
+          setPayment(cached);
+          setNow(Date.now());
+        }
+      } catch {}
     const load = async () => {
       if (loading || stopped) return;
       loading = true;
       try {
         const res = await fetch(`/api/checkout/${encodeURIComponent(token)}`, {
           cache: "no-store",
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
         });
         const data = await res.json();
+        if (stopped) return;
         if (!res.ok) {
-          if (res.status === 404) {setPayment(null);setVerified(false);sessionStorage.removeItem(cacheKey);}
+          if (res.status === 404) {
+            setPayment(null);
+            setVerified(false);
+            sessionStorage.removeItem(cacheKey);
+          }
           throw new Error(data.message || "Checkout is unavailable");
         }
-        if (data.currency !== 'MMK') throw new Error('This checkout requires an MMK payment.');
+        if (data.currency !== "MMK") throw new Error("This checkout requires an MMK payment.");
         if (!stopped) {
           setPayment(data);
+          setLastChecked(Date.now());
           setVerified(true);
-          try {sessionStorage.setItem(cacheKey, JSON.stringify(data));} catch {}
+          try {
+            sessionStorage.setItem(cacheKey, JSON.stringify(data));
+          } catch {}
           setError("");
           setNow(Date.now());
           terminal = !["PENDING", "CREATING"].includes(data.status);
         }
       } catch (e) {
         if (!stopped) setError((e as Error).message);
-      } finally {loading = false;}
+      } finally {
+        loading = false;
+      }
     };
-    const resume = () => {if (document.visibilityState === 'visible') {setNow(Date.now());void load();}};
-    document.addEventListener('visibilitychange', resume);
+    const resume = () => {
+      if (document.visibilityState === "visible") {
+        setNow(Date.now());
+        void load();
+      }
+    };
+    document.addEventListener("visibilitychange", resume);
     void load();
     const timer = setInterval(() => {
       if (!terminal && document.visibilityState === "visible") void load();
@@ -71,91 +99,142 @@ export default function Checkout({ token }: { token: string }) {
       clearInterval(timer);
       clearInterval(clock);
     };
-  }, [token]);
-  const remaining = payment ? checkoutRemaining(payment.checkout_expires_at, now) : 0;
-  const paid = verified && payment?.status === "SUCCESS",
-    waiting = payment && ["PENDING", "CREATING"].includes(payment.status),
-    expired = Boolean(payment && now && remaining === 0);
+  }, [token, attempt]);
+  const current = verified ? payment : null;
+  const paid = current?.status === "SUCCESS";
+  const waiting = current && ["PENDING", "CREATING"].includes(current.status);
+  const ended = waiting && checkoutRemaining(current.checkout_expires_at, now) === 0;
+  const sandbox = current?.mode === "sandbox";
+  const title = paid
+    ? "Payment received"
+    : ended
+      ? "Checkout window ended"
+      : waiting
+        ? current.qr
+          ? "Scan to pay"
+          : "Preparing payment QR"
+        : current?.status === "REFUNDED"
+          ? "Payment refunded"
+          : current
+            ? "Payment closed"
+            : error
+              ? "Checkout unavailable"
+              : payment
+                ? "Checking your saved payment"
+                : "Preparing your checkout";
+  const hasQR = Boolean(waiting && !ended && current?.qr);
   return (
-    <main className="checkout-shell">
-      <section className="panel checkout-card">
-        <div className="checkout-brand">
-          b. <span>BYLE GATEWAY</span>
-        </div>
-        <div className="eyebrow">{payment?.app_name || "SECURE CHECKOUT"}</div>
-        {payment?.mode === "sandbox" && (
-          <span className="badge yellow">Sandbox · test payment</span>
-        )}
-        <h1>
-          {!verified && payment ? "Checking your saved payment." : paid
-            ? "Payment received."
-            : payment?.status === "REFUNDED"
-              ? "Payment refunded."
-              : waiting && expired
-                ? "Checkout window ended."
-                : waiting
-                  ? "Complete your payment."
-                  : payment
-                    ? "Payment closed."
-                    : error?"Checkout unavailable.":"Preparing your checkout."}
-        </h1>
-        {error && (
-          <p role="alert" className="form-error">
-            {error}
-          </p>
-        )}
-        {payment && (
-          <>
-            <p>{payment.description || `Order ${payment.order_id}`}</p>
-            <div className="detail-amount">
-              {new Intl.NumberFormat("en-US").format(Number(payment.amount))}{" "}
-              <small>MMK</small>
+    <main className="checkout">
+      <div className="checkout-head">
+        <Brand />
+        <span>
+          <LockKey size={16} />
+          Secure checkout
+        </span>
+      </div>
+      <article className={"receipt" + (!current ? " receipt-loading" : "")}>
+        {current && (
+          <section className="receipt-stub">
+            <Weave />
+            <div className="merchant">
+              {current.app_name}
+              {sandbox && <span className="badge yellow">Sandbox</span>}
             </div>
-            {verified && waiting &&
-              !expired &&
-              (payment.qr ? (
-                <>
-                  <PaymentQr value={payment.qr} expiresAt={payment.checkout_expires_at} orderId={payment.order_id} />
-                  <p>
-                    {payment.mode === "sandbox"
-                      ? "Simulate this payment in MyanMyanPay’s dashboard. Do not scan it with a live banking app."
-                      : "Scan with your supported banking or wallet app."}
-                  </p>
-                </>
-              ) : (
+            <div className="receipt-value">
+              <strong>{new Intl.NumberFormat("en-US").format(Number(current.amount))}</strong> MMK
+            </div>
+            <div className="stub-summary">
+              {current.description && <p>{current.description}</p>}
+              <span>Order ID</span>
+              <strong>{current.order_id}</strong>
+            </div>
+          </section>
+        )}
+        <section className="receipt-body">
+          {!hasQR &&
+            (paid ? (
+              <CheckCircle className="receipt-symbol good" weight="duotone" />
+            ) : ended ? (
+              <Clock weight="duotone" className="receipt-symbol" />
+            ) : error || (current && !waiting) ? (
+              <WarningCircle className="receipt-symbol" weight="duotone" />
+            ) : (
+              <span className="spinner" />
+            ))}
+          <h1 role="status">{title}</h1>
+          {error && (
+            <div role="alert" className="form-error">
+              <p>
+                {payment
+                  ? "Payment status could not be updated. Wait for confirmation before paying again."
+                  : error}
+              </p>
+              <Button
+                className="secondary"
+                onClick={() => {
+                  setError("");
+                  retry((n) => n + 1);
+                }}
+              >
+                <ArrowCounterClockwise />
+                Retry connection
+              </Button>
+            </div>
+          )}
+          {current && (
+            <>
+              {waiting &&
+                !ended &&
+                (current.qr ? (
+                  <>
+                    <p>
+                      {sandbox
+                        ? "Test payment only. Use the MyanMyanPay dashboard simulator. Do not scan with a live banking app."
+                        : "Use a supported banking or wallet app."}
+                    </p>
+                    <PaymentQr
+                      value={current.qr}
+                      expiresAt={current.checkout_expires_at}
+                      orderId={current.order_id}
+                    />
+                  </>
+                ) : (
+                  <p>Waiting for the payment service. This page updates automatically.</p>
+                ))}
+              {paid && <p>Your payment is confirmed. You can return to {current.app_name}.</p>}
+              {ended && (
                 <p>
-                  Preparing your payment QR. This page checks automatically.
+                  If you already paid, keep this page open for confirmation. Contact{" "}
+                  {current.app_name} before starting another payment.
                 </p>
-              ))}
-            {paid && (
-              <p role="status">
-                Your payment is confirmed. You can return to the app.
-              </p>
-            )}
-            {verified && waiting && expired && (
-              <p>
-                This QR is no longer displayed. If you already paid, keep this
-                page open while confirmation arrives. Contact the app before
-                starting another order.
-              </p>
-            )}
-            {!waiting && !paid && (
-              <p>
-                Status: {payment.status.toLowerCase()}. Contact the app if you
-                need help.
-              </p>
-            )}
-            <div className="setting-row">
-              <span>Order</span>
-              <strong>{payment.order_id}</strong>
-            </div>
-            <p className="checkout-footnote">
-              Payment confirmation comes from MyanMyanPay. Keep this checkout
-              link private.
-            </p>
-          </>
-        )}
-      </section>
+              )}
+              {!waiting && !paid && (
+                <p>
+                  This payment has been marked {current.status.toLowerCase()}. Contact{" "}
+                  {current.app_name} if you need help.
+                </p>
+              )}
+              <Disclosure as="div" className="mobile-order">
+                <DisclosureButton>
+                  Order details <CaretDown />
+                </DisclosureButton>
+                <DisclosurePanel>
+                  {current.description && <p>{current.description}</p>}Order ID{" "}
+                  <strong>{current.order_id}</strong>
+                </DisclosurePanel>
+              </Disclosure>
+              {waiting && lastChecked > 0 && (
+                <p className="sync-time">
+                  Last checked {new Date(lastChecked).toLocaleTimeString("en-GB")}
+                </p>
+              )}
+            </>
+          )}
+        </section>
+      </article>
+      <p className="privacy">
+        Keep this link private. MyanMyanPay confirms your payment automatically.
+      </p>
     </main>
   );
 }

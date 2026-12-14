@@ -1,13 +1,20 @@
 "use client";
 import { useState } from "react";
+import { Field, Input, Label, Button } from "@headlessui/react";
+import { Eye, EyeSlash, LockKey, Fingerprint, ArrowLeft, ShieldCheck } from "@phosphor-icons/react";
+import { Brand, Weave } from "./brand";
+
 export default function Login() {
   const [password, setPassword] = useState(""),
     [code, setCode] = useState(""),
+    [visible, setVisible] = useState(false),
     [mfaRequired, setMfaRequired] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -19,6 +26,7 @@ export default function Login() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Sign-in failed");
       if (data.mfaRequired) {
+        setVisible(false);
         setMfaRequired(true);
         setBusy(false);
         return;
@@ -30,63 +38,94 @@ export default function Login() {
     }
   }
   return (
-    <main className="login-shell">
-      <section className="panel login-card">
-        <a className="brand" href="/login">
-          <span className="brand-mark">
-            b<span>.</span>
-          </span>
-          <span>
-            Byle<span className="brand-sub">GATEWAY</span>
-          </span>
-        </a>
-        <h1>Sign in</h1>
-        <p>Owner access to your payment workspace.</p>
-        <form onSubmit={submit}>
-          <label className="form-label">
-            Owner password
-            <input
-              autoFocus={!mfaRequired}
-              required
-              type="password"
-              autoComplete="current-password"
-              maxLength={200}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your owner password"
-              readOnly={mfaRequired}
-            />
-          </label>
-          {mfaRequired && (
-            <label className="form-label">
-              Authenticator code
-              <input
-                autoFocus
-                required
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={100}
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="6-digit code or recovery code"
-              />
-            </label>
-          )}
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-          <button className="primary" disabled={busy}>
-            {busy ? "Signing in…" : mfaRequired ? "Verify code" : "Sign in"}
-          </button>
-        </form>
-        <p className="login-help">
-          {mfaRequired
-            ? "Enter the 6-digit code from your authenticator app, or one of your recovery codes."
-            : "Use the owner password configured on your server. If you are setting up this gateway for the first time, follow the installation guide in the project README."}
-        </p>
+    <main className="login">
+      <section className="identity">
+        <Brand />
+        <Weave />
+        <div className="identity-caption">
+          <span>MMQR payments</span>
+          <span>MyanMyanPay</span>
+        </div>
+      </section>
+      <section className="signin">
+        <div className="signin-body">
+          <div className="login-symbol">{mfaRequired ? <Fingerprint /> : <LockKey />}</div>
+          <h1>{mfaRequired ? "Verify your sign-in" : "Sign in to your gateway."}</h1>
+          <p>
+            {mfaRequired
+              ? "Enter your 6-digit authenticator code or an unused recovery code."
+              : "Use your owner password to access payments, applications and API keys."}
+          </p>
+          <form onSubmit={submit}>
+            {mfaRequired ? (
+              <Field key="mfa">
+                <Label>Authenticator or recovery code</Label>
+                <Input
+                  required
+                  autoFocus
+                  autoComplete="one-time-code"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder="6-digit code or recovery code"
+                  maxLength={100}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                />
+              </Field>
+            ) : (
+              <Field key="password">
+                <Label>Owner password</Label>
+                <div className="password-input">
+                  <Input
+                    autoFocus
+                    required
+                    type={visible ? "text" : "password"}
+                    autoComplete="current-password"
+                    maxLength={200}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                  />
+                  <Button
+                    type="button"
+                    className="icon-button"
+                    aria-label={visible ? "Hide password" : "Show password"}
+                    onClick={() => setVisible(!visible)}
+                  >
+                    {visible ? <EyeSlash /> : <Eye />}
+                  </Button>
+                </div>
+              </Field>
+            )}
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+            <Button type="submit" className="primary" disabled={busy}>
+              {busy ? "Signing in…" : mfaRequired ? "Verify code" : "Sign in"}
+            </Button>
+            {mfaRequired && (
+              <Button
+                className="text-link"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setCode("");
+                  setPassword("");
+                  setError("");
+                  setMfaRequired(false);
+                }}
+              >
+                <ArrowLeft />
+                Back to password
+              </Button>
+            )}
+          </form>
+        </div>
+        <div className="login-foot">
+          <ShieldCheck size={17} /> Private workspace
+        </div>
       </section>
     </main>
   );

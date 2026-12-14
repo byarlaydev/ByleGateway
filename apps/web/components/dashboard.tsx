@@ -1,6 +1,16 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Button,
+  Field,
+  Input,
+  Label,
+  Dialog,
+  DialogBackdrop,
+  DialogPanel,
+  DialogTitle,
+} from "@headlessui/react";
+import {
   SquaresFour,
   ArrowsLeftRight,
   Stack,
@@ -11,31 +21,58 @@ import {
   ArrowRight,
   Plus,
   MagnifyingGlass,
-  ArrowDown,
+  DownloadSimple,
   X,
   Copy,
   Check,
   SignOut,
   ArrowClockwise,
   ShieldCheck,
-  Circle,
   Code,
-  DotsThree,
+  CaretRight,
+  CaretLeft,
+  List,
+  CalendarBlank,
+  FunnelSimple,
+  UserCircle,
+  WarningCircle,
+  CreditCard,
 } from "@phosphor-icons/react";
-import PaymentQr from "./payment-qr";
 import { AppTools, AuditLog, MfaSettings, PaymentTimeline, SetupChecklist } from "./gateway-tools";
 import { integrationPrompt } from "../lib/integration-prompt";
+import PaymentQr from "./payment-qr";
+import { Summary, money, type Report } from "./report";
+import { Brand } from "./brand";
+import { Filter, Modal, Status } from "./controls";
 import type { App, Payment } from "./models";
+
 const nav = [
   { label: "Overview", icon: SquaresFour },
   { label: "Transactions", icon: ArrowsLeftRight },
-  { label: "Needs attention", icon: ShieldCheck },
+  { label: "Needs attention", icon: WarningCircle },
   { label: "Applications", icon: Stack },
   { label: "API keys", icon: Key },
   { label: "Integration", icon: BookOpen },
   { label: "Settings", icon: GearSix },
 ];
-const money = (value: number) => new Intl.NumberFormat("en-US").format(value);
+const ranges = [
+  { value: "7", label: "Last 7 days" },
+  { value: "30", label: "Last 30 days" },
+  { value: "365", label: "Last year" },
+];
+const statuses = [
+  "All statuses",
+  "SUCCESS",
+  "PENDING",
+  "FAILED",
+  "CREATING",
+  "CANCELLED",
+  "EXPIRED",
+  "REFUNDED",
+].map((value) => ({
+  value,
+  label: value === "SUCCESS" ? "Successful" : value[0] + value.slice(1).toLowerCase(),
+}));
 const when = (date: string) =>
   new Date(date).toLocaleString("en-GB", {
     day: "2-digit",
@@ -45,156 +82,157 @@ const when = (date: string) =>
     timeZone: "Asia/Yangon",
   });
 async function api(path: string, method = "GET", body?: unknown) {
-  const res = await fetch(`/api/${path}`, {
+  const response = await fetch("/api/" + path, {
     method,
     headers: { "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(15000),
   });
-  const data = await res.json();
-  if (res.status === 401) window.location.replace("/login");
-  if (!res.ok) throw new Error(data.message || "Request failed");
+  if (response.status === 401) window.location.replace("/login");
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || "Request failed");
   return data;
 }
+
+type Secret = { key: string; app: string };
 export default function Dashboard({ now }: { now: number }) {
   const [page, setPage] = useState("Overview");
-  const [apps, setApps] = useState<App[]>([]);
-  const [payments, setPayments] = useState<Payment[]>([]);
-  const [configured, setConfigured] = useState(false);
+  const [drawer, openDrawer] = useState(false);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("All statuses");
   const [range, setRange] = useState("7");
   const [appFilter, setAppFilter] = useState("all");
-  const [modal, setModal] = useState<"app" | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [revoking, setRevoking] = useState<App | null>(null);
   const [detail, setDetail] = useState<Payment | null>(null);
+  const [secret, setSecret] = useState<Secret | null>(null);
+  const [saved, setSaved] = useState(false);
   const [name, setName] = useState("");
-  const [newKey, setNewKey] = useState("");
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
-  const [gatewayOrigin, setGatewayOrigin] = useState("");
-  useEffect(() => setGatewayOrigin(window.location.origin), []);
   const [busy, setBusy] = useState(false);
   const [pageIndex, setPageIndex] = useState(1);
-  const [report, setReport] = useState<{
-    summary: {
-      total: string;
-      successful: string;
-      volume: string;
-      pending: string;
-    };
-    total: number;
-    activity: number[];
-    mode: string;
-  } | null>(null);
+  const [report, setReport] = useState<Report | null>(null);
+  const [reportError, setReportError] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState(now);
+  const [gatewayOrigin, setGatewayOrigin] = useState("");
   const loadId = useRef(0);
-  const root = useRef<HTMLDivElement>(null);
-  const reportQuery = useCallback(
-    () =>
-      new URLSearchParams({
-        days: range,
-        app: appFilter,
-        search,
-        status: status === "All statuses" ? "" : status,
-        attention: String(page === "Needs attention"),
-        page: String(pageIndex),
-        limit: page === "Overview" ? "5" : "25",
-      }).toString(),
-    [range, appFilter, search, status, page, pageIndex],
-  );
+  const searchRef = useRef<HTMLInputElement>(null);
+  const hasDialog = Boolean(adding || detail || secret || revoking);
+  const overview = page === "Overview";
+  const reporting = overview || page === "Transactions" || page === "Needs attention";
+  const reportQuery = new URLSearchParams({
+    days: range,
+    app: appFilter,
+    search,
+    status: status === "All statuses" ? "" : status,
+    attention: String(page === "Needs attention"),
+    page: String(pageIndex),
+    limit: overview ? "5" : "25",
+  }).toString();
   const load = useCallback(async () => {
     const id = ++loadId.current;
-    const data = await api("admin/overview?" + reportQuery());
-    if (id !== loadId.current) return;
-    setApps(data.apps);
-    setPayments(data.payments);
-    setReport(data);
-    setConfigured(data.configured);
-  }, [reportQuery]);
+    setRefreshing(true);
+    try {
+      const data: Report = await api("admin/overview?" + reportQuery);
+      if (id !== loadId.current) return;
+      setReport(data);
+      if (pageIndex > 1 && !data.payments.length) setPageIndex(1);
+      setLastUpdated(Date.now());
+      setReportError("");
+      setDetail((old) => (old ? data.payments.find((p) => p.id === old.id) || old : null));
+    } catch (e) {
+      if (id === loadId.current) setReportError((e as Error).message);
+    } finally {
+      if (id === loadId.current) setRefreshing(false);
+    }
+  }, [reportQuery, pageIndex]);
   useEffect(() => {
-    setPageIndex(1);
-  }, [range, appFilter, search, status, page]);
+    setGatewayOrigin(window.location.origin);
+  }, []);
   useEffect(() => {
-    const timer = setTimeout(
-      () => load().catch((e) => setError(e.message)),
-      200,
-    );
-    return () => clearTimeout(timer);
+    const timer = setTimeout(load, 200);
+    const refresh = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 30000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(refresh);
+      loadId.current++;
+    };
   }, [load]);
-
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (
         e.key === "/" &&
-        !["INPUT", "TEXTAREA", "SELECT"].includes(
-          (e.target as HTMLElement).tagName,
-        )
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        searchRef.current &&
+        !document.querySelector('[role="dialog"],[role="listbox"]') &&
+        !["INPUT", "TEXTAREA", "SELECT"].includes((e.target as HTMLElement).tagName)
       ) {
         e.preventDefault();
-        root.current
-          ?.querySelector<HTMLInputElement>(
-            '[aria-label="Search transactions"]',
-          )
-          ?.focus();
+        searchRef.current.focus();
       }
     }
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
   }, []);
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible")
-        load().catch((e) => setError(e.message));
-    }, 30000);
-    return () => clearInterval(timer);
-  }, [load]);
-  useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 3500);
+    const timer = setTimeout(() => setToast(""), 3200);
     return () => clearTimeout(timer);
   }, [toast]);
-
   useEffect(() => {
-    if (!modal && !newKey && !detail) return;
-    const previous = document.activeElement as HTMLElement | null;
-    const dialog = root.current?.querySelector<HTMLElement>('[role="dialog"]');
-    const focusable = () =>
-      Array.from(
-        dialog?.querySelectorAll<HTMLElement>(
-          "button:not(:disabled), input, a[href], select",
-        ) || [],
-      );
-    (dialog?.querySelector<HTMLElement>("input") || focusable()[0])?.focus();
-    function keydown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        setModal(null);
-        setDetail(null);
-        setNewKey("");
-      }
-      if (e.key === "Tab") {
-        const items = focusable(),
-          first = items[0],
-          last = items[items.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first?.focus();
-        }
-      }
-    }
-    document.addEventListener("keydown", keydown);
-    return () => {
-      document.removeEventListener("keydown", keydown);
-      previous?.focus();
+    if (!secret || saved) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
     };
-  }, [modal, newKey, Boolean(detail)]);
-  const volume = Number(report?.summary.volume || 0);
-  const totalPayments = Number(report?.summary.total || 0);
-  const completedPayments = Number(report?.summary.successful || 0);
-  const pendingPayments = Number(report?.summary.pending || 0);
-  const filtered = payments;
-  const tableTotal = report?.total || 0;
-  const visiblePayments = page === "Overview" ? payments.slice(0, 5) : payments;
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [secret, saved]);
+
+  function navigate(label: string) {
+    setPage(label);
+    openDrawer(false);
+    setPageIndex(1);
+    setError("");
+    setSearch("");
+    setStatus("All statuses");
+    window.scrollTo(0, 0);
+  }
+  function showSecret(app: string, key: string) {
+    setSecret({ app, key });
+    setSaved(false);
+    setAdding(false);
+    setName("");
+    setError("");
+  }
+  function close() {
+    if (busy || (secret && !saved)) return;
+    setAdding(false);
+    setRevoking(null);
+    setDetail(null);
+    setSecret(null);
+    setName("");
+    setError("");
+    setToast("");
+  }
+  async function action(fn: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -203,538 +241,545 @@ export default function Dashboard({ now }: { now: number }) {
       setError("Clipboard unavailable. Select and copy the text manually.");
     }
   }
-  async function submit(e: React.FormEvent) {
+  function submit(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const app = await api("admin/apps", "POST", { name });
-      setNewKey(app.key);
-      setModal(null);
-      setName("");
+    void action(async () => {
+      const app = await api("admin/apps", "POST", { name: name.trim() });
+      showSecret(app.name, app.key);
       await load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
-  async function logout() {
-    setBusy(true);
-    try {
+  function logout() {
+    void action(async () => {
       await api("session", "DELETE");
       window.location.replace("/login");
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
+    });
   }
-  async function revoke(app: App) {
-    if (
-      !window.confirm(
-        `Revoke the key for ${app.name}? This app will lose API access.`,
-      )
-    )
-      return;
-    try {
-      await api(`admin/apps/${app.id}/key`, "DELETE");
-      await load();
-      setToast("API key revoked");
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-  async function exportCsv() {
-    try {
-      const response = await fetch(
-        "/api/admin/payments/export?" + reportQuery(),
-      );
-      if (!response.ok) throw new Error("Export failed");
+  function exportCsv() {
+    void action(async () => {
+      const response = await fetch("/api/admin/payments/export?" + reportQuery);
+      if (!response.ok) throw Error("Export failed. Try again.");
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = url;
       link.download = "byle-transactions.csv";
       link.click();
       URL.revokeObjectURL(url);
-      setToast("All matching transactions exported");
-    } catch (e) {
-      setError((e as Error).message);
-    }
+      setToast("Matching transactions exported");
+    });
   }
+
   const code = `const response = await fetch(\n  process.env.GATEWAY_URL + '/v1/payments',\n  {\n    method: 'POST',\n    headers: {\n      Authorization: 'Bearer ' + process.env.GATEWAY_KEY,\n      'Content-Type': 'application/json'\n    },\n    body: JSON.stringify({\n      orderId: 'order-1049',\n      amount: 25000,\n      currency: 'MMK'\n    })\n  }\n);\nif (!response.ok) throw new Error('Payment request failed');\nconst payment = await response.json();`;
   if (!report)
     return (
-      <main className="checkout-shell">
-        <section className="panel checkout-card">
-          <div className="eyebrow">BYLE GATEWAY</div>
-          <h1>
-            {error
-              ? "Your workspace could not load."
-              : "Loading your workspace."}
-          </h1>
-          <p role={error ? "alert" : undefined}>
-            {error || "Reading your applications and payments from PostgreSQL."}
-          </p>
-          {error && (
-            <button
-              className="primary"
-              onClick={() => load().catch((e) => setError(e.message))}
-            >
-              Retry
-            </button>
+      <main className="centered">
+        <section className="state-card panel">
+          <Brand />
+          {!reportError && <span className="spinner" />}
+          <h1>{reportError ? "Workspace unavailable" : "Loading payments…"}</h1>
+          {reportError && (
+            <>
+              <p className="form-error" role="alert">
+                {reportError}
+              </p>
+              <button className="primary" onClick={load} disabled={refreshing}>
+                Retry
+              </button>
+            </>
           )}
-          <button className="secondary" onClick={logout} disabled={busy}>
+          <button className="text-link" disabled={busy} onClick={logout}>
             Sign out
           </button>
         </section>
       </main>
     );
-  return (
-    <div className="workspace" ref={root}>
-      <aside className="sidebar">
-        <a className="brand" href="/" aria-label="Byle Gateway home">
-          <span className="brand-mark">
-            b<span>.</span>
-          </span>
-          <span>
-            Byle<span className="brand-sub">GATEWAY</span>
-          </span>
+
+  const { apps, configured, total, mode, payments } = report;
+  const modeLabel = mode === "live" ? "Live" : mode === "sandbox" ? "Sandbox" : "Setup required";
+
+  const sidebar = (
+    <>
+      <div className="side-head">
+        <a href="/" aria-label="Byle Gateway home">
+          <Brand />
         </a>
-        <div className="workspace-label">Workspace</div>
-        <nav>
-          {nav.map(({ label, icon: Icon }, i) => (
+        <button
+          className="icon-button menu-trigger"
+          onClick={() => openDrawer(false)}
+          aria-label="Close navigation"
+        >
+          <X />
+        </button>
+      </div>
+      <nav aria-label="Workspace">
+        {nav.map(({ label, icon: Icon }, i) => (
+          <div key={label}>
+            {(i === 0 || i === 3) && (
+              <div className="nav-section">{i === 0 ? "Workspace" : "Manage"}</div>
+            )}
             <button
-              key={label}
-              className={`${page === label ? "selected" : ""} ${i === 4 ? "nav-separated" : ""}`}
-              onClick={() => {
-                setPage(label);
-                setSearch("");
-              }}
+              aria-current={page === label ? "page" : undefined}
+              onClick={() => navigate(label)}
             >
-              <Icon size={16} weight={page === label ? "fill" : "regular"} />
+              <Icon weight={page === label ? "fill" : "regular"} />
               {label}
             </button>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="provider-note">
-            <span className="provider-symbol">m</span>
-            <div>
-              MyanMyanPay
-              <small>
-                {configured ? "Provider configured" : "Setup required"}
-              </small>
-            </div>
-            <span className={`tiny-dot ${!configured ? "yellow" : ""}`} />
           </div>
-          <button className="owner" onClick={logout} disabled={busy}>
-            <span className="avatar">B</span>
-            <span>
-              Personal account
-              <small>Workspace owner</small>
-            </span>
-            <SignOut size={16} />
+        ))}
+      </nav>
+      <div className="sidebar-bottom">
+        <button className="provider" onClick={() => navigate("Settings")}>
+          <CreditCard />
+          <span>
+            MyanMyanPay<small>{configured ? "Provider configured" : "Setup required"}</small>
+          </span>
+          <i className={configured ? "configured" : ""} />
+        </button>
+        <div className="owner">
+          <UserCircle weight="duotone" />
+          <span>Workspace owner</span>
+          <button
+            className="icon-button"
+            disabled={busy}
+            aria-label="Sign out"
+            title="Sign out"
+            onClick={logout}
+          >
+            <SignOut />
           </button>
         </div>
-      </aside>
+      </div>
+    </>
+  );
+
+  return (
+    <div className="workspace">
+      <aside className="sidebar">{sidebar}</aside>
+      <Dialog open={drawer} onClose={openDrawer} className="dialog">
+        <DialogBackdrop className="veil" />
+        <DialogPanel className="sidebar mobile-sidebar">
+          <DialogTitle className="sr-only">Navigation</DialogTitle>
+          {sidebar}
+        </DialogPanel>
+      </Dialog>
       <div className="main">
         <header className="topbar">
-          <div className="breadcrumb">
-            Workspace <span>/</span> <strong>{page}</strong>
+          <button
+            className="icon-button menu-trigger"
+            aria-label="Open navigation"
+            onClick={() => openDrawer(true)}
+          >
+            <List />
+          </button>
+          <div className="crumb">
+            <SquaresFour />
+            <span>Workspace</span>
+            <CaretRight />
+            {page}
+          </div>
+          <div className="small-brand">
+            <Brand />
           </div>
           <div className="top-actions">
-            <span className={`env-pill ${report?.mode === "live" ? "live" : report?.mode === "sandbox" ? "sandbox" : "setup"}`}>
-              <span className="env-dot" />
-              {report?.mode === "sandbox" ? "Sandbox" : report?.mode === "live" ? "Live" : "Setup required"}
+            <span className={"badge " + (mode === "live" ? "green" : "yellow")}>
+              <i />
+              {modeLabel}
             </span>
             <button
+              title="Integration guide"
               className="icon-button"
-              onClick={() => setPage("Integration")}
               aria-label="Open integration documentation"
+              onClick={() => navigate("Integration")}
             >
-              <BookOpen size={19} />
+              <BookOpen />
             </button>
-            <span className="avatar small">B</span>
+            <Button
+              className="primary add-app"
+              onClick={() => {
+                setAdding(true);
+                setError("");
+              }}
+              aria-label="Add application"
+            >
+              <Plus weight="bold" />
+              <span>Add application</span>
+            </Button>
           </div>
         </header>
         <main className="content">
           <div className="page-heading">
             <div>
               <h1>{page}</h1>
-              <p>
-                {page === "Overview"
-                  ? "Payment activity across all applications · MMK"
-                  : page === "Needs attention"
-                    ? "Stale payments, reconciliation errors and failed webhook deliveries"
-                    : page === "Transactions"
-                      ? "Search, filter and export payment records · MMK"
-                      : page === "Integration"
-                        ? "Connect an application to the payment API"
-                        : page === "Settings"
-                          ? "Provider configuration, security and admin activity"
-                          : page === "API keys"
-                            ? "Rotate, revoke and configure webhooks per application"
-                            : "Applications with access to this gateway"}
-              </p>
-            </div>
-            <div className="page-actions">
-              {(page === "Overview" ||
-                page === "Transactions" ||
-                page === "Needs attention") && (
-                <div className="filters">
-                  <select
-                    aria-label="Filter application"
-                    value={appFilter}
-                    onChange={(e) => setAppFilter(e.target.value)}
+              {reporting && (
+                <div className="fresh">
+                  <span>
+                    Updated{" "}
+                    {new Date(lastUpdated).toLocaleTimeString("en-GB", {
+                      timeZone: "Asia/Yangon",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}{" "}
+                    MMT
+                  </span>
+                  <button
+                    className="icon-button"
+                    disabled={refreshing}
+                    aria-label="Refresh report"
+                    title="Refresh report"
+                    onClick={load}
                   >
-                    <option value="all">All applications</option>
-                    {apps.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Date range"
-                    value={range}
-                    onChange={(e) => setRange(e.target.value)}
-                  >
-                    <option value="7">Last 7 days</option>
-                    <option value="30">Last 30 days</option>
-                    <option value="365">Last year</option>
-                  </select>
+                    <ArrowClockwise />
+                  </button>
                 </div>
               )}
-              {(page === "Overview" ||
-                page === "Applications" ||
-                page === "API keys") && (
-                <button
-                  className="primary"
-                  onClick={() => {
-                    setModal("app");
-                    setError("");
-                  }}
-                >
-                  <Plus size={14} weight="bold" /> Add application
-                </button>
-              )}
             </div>
+            {reporting && (
+              <div className="filters">
+                <Filter
+                  label="Filter application"
+                  icon={Stack}
+                  value={appFilter}
+                  onChange={(v) => {
+                    setAppFilter(v);
+                    setPageIndex(1);
+                  }}
+                  options={[
+                    { value: "all", label: "All applications" },
+                    ...apps.map((a) => ({ value: a.id, label: a.name })),
+                  ]}
+                />
+                <Filter
+                  label="Date range"
+                  icon={CalendarBlank}
+                  value={range}
+                  options={ranges}
+                  onChange={(v) => {
+                    setRange(v);
+                    setPageIndex(1);
+                  }}
+                />
+              </div>
+            )}
           </div>
-          {error && (
-            <div className="error" role="alert">
+          {reportError && (
+            <div className="form-error" role="alert">
+              Couldn’t update the report. Showing the last results.{" "}
+              <button className="text-link" onClick={load} disabled={refreshing}>
+                Retry
+              </button>
+            </div>
+          )}
+          {error && !hasDialog && (
+            <div className="form-error" role="alert">
               {error}
-              <button onClick={() => setError("")} aria-label="Dismiss error">
+              <button
+                className="icon-button"
+                aria-label="Dismiss error"
+                onClick={() => setError("")}
+              >
                 <X />
               </button>
             </div>
           )}
-          {(page === "Overview" ||
-            page === "Transactions" ||
-            page === "Needs attention") && (
+          {reporting && (
             <>
-              <section className="stats">
-                <div>
-                  <span className="stat-label">
-                    Collected volume <ArrowUpRight size={16} />
-                  </span>
-                  <div className="stat-number">
-                    {money(volume)} <small>MMK</small>
+              {page === "Needs attention" && (
+                <p className="context">
+                  Review delayed confirmations, reconciliation errors and failed webhook deliveries.
+                </p>
+              )}
+              {page !== "Needs attention" && (
+                <Summary
+                  report={report}
+                  days={Number(range)}
+                  end={lastUpdated}
+                  showTransactions={
+                    overview
+                      ? (value) => {
+                          navigate("Transactions");
+                          setStatus(value);
+                        }
+                      : undefined
+                  }
+                />
+              )}
+              <section className="panel transactions">
+                <div className="table-head">
+                  <h2>
+                    {overview ? "Recent transactions" : "Payments"}{" "}
+                    <span className="count">{money(total)}</span>
+                  </h2>
+                  <div className="table-tools">
+                    <label className="search">
+                      <MagnifyingGlass />
+                      <input
+                        ref={searchRef}
+                        aria-label="Search transactions"
+                        placeholder="Search transactions"
+                        value={search}
+                        onChange={(e) => {
+                          setSearch(e.target.value);
+                          setPageIndex(1);
+                        }}
+                      />
+                      {search ? (
+                        <button
+                          className="icon-button"
+                          aria-label="Clear search"
+                          onClick={() => {
+                            setSearch("");
+                            setPageIndex(1);
+                          }}
+                        >
+                          <X />
+                        </button>
+                      ) : (
+                        <kbd>/</kbd>
+                      )}
+                    </label>
+                    <Filter
+                      label="Filter status"
+                      icon={FunnelSimple}
+                      value={status}
+                      options={statuses}
+                      onChange={(v) => {
+                        setStatus(v);
+                        setPageIndex(1);
+                      }}
+                    />
+                    <button
+                      className="secondary export"
+                      onClick={exportCsv}
+                      disabled={busy || !total}
+                      aria-label="Export CSV"
+                    >
+                      <DownloadSimple />
+                      <span>Export CSV</span>
+                    </button>
                   </div>
-                  <span className="stat-foot">
-                    <span className="pastel green">
-                      {completedPayments} completed
-                    </span>{" "}
-                    in selected period
-                  </span>
                 </div>
-                <div>
-                  <span className="stat-label">
-                    Total transactions <ArrowsLeftRight size={16} />
-                  </span>
-                  <div className="stat-number">
-                    {totalPayments}
-                    <small>payments</small>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Order ID</th>
+                      <th>Application</th>
+                      <th>Status</th>
+                      <th>Date and time</th>
+                      <th>Amount</th>
+                      <th>
+                        <span className="sr-only">Details</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {payments.slice(0, overview ? 5 : 25).map((p) => (
+                      <tr
+                        key={p.id}
+                        onClick={() => {
+                          setError("");
+                          setDetail(p);
+                        }}
+                      >
+                        <td className="order">
+                          <button aria-label={"View " + p.order_id} title={p.order_id}>
+                            {p.order_id}
+                          </button>
+                        </td>
+                        <td className="app-cell">
+                          <span title={p.app_name}>{p.app_name}</span>
+                        </td>
+                        <td className="state">
+                          <Status status={p.status} />
+                        </td>
+                        <td className="date">{when(p.created_at)}</td>
+                        <td className="amount">
+                          {money(p.amount)} <small>MMK</small>
+                        </td>
+                        <td className="go">
+                          <CaretRight />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!payments.length && (
+                  <div className="empty">
+                    <MagnifyingGlass />
+                    <h3>No matching payments</h3>
+                    {search || status !== "All statuses" || appFilter !== "all" ? (
+                      <button
+                        className="text-link"
+                        onClick={() => {
+                          setSearch("");
+                          setStatus("All statuses");
+                          setAppFilter("all");
+                          setPageIndex(1);
+                        }}
+                      >
+                        Clear filters
+                      </button>
+                    ) : (
+                      <p>
+                        {page === "Needs attention"
+                          ? "No issues found for this period."
+                          : "Payments from connected applications will appear here."}
+                      </p>
+                    )}
                   </div>
-                  <span className="stat-foot">
-                    Across {appFilter === "all" ? apps.length : 1} application
-                    {appFilter === "all" ? "s" : ""}
+                )}
+                <div className="table-footer">
+                  <span>
+                    {total
+                      ? (pageIndex - 1) * 25 +
+                        1 +
+                        "–" +
+                        ((pageIndex - 1) * 25 + Math.min(overview ? 5 : 25, payments.length)) +
+                        " of " +
+                        money(total)
+                      : "0 transactions"}
                   </span>
-                </div>
-                <div>
-                  <span className="stat-label">
-                    Success rate <Circle size={16} />
-                  </span>
-                  <div className="stat-number">
-                    {totalPayments
-                      ? ((completedPayments / totalPayments) * 100).toFixed(1)
-                      : "0"}
-                    <small>%</small>
-                  </div>
-                  <span className="stat-foot">
-                    <span className="tiny-dot" /> Based on selected transactions
-                  </span>
-                </div>
-                <div>
-                  <span className="stat-label">
-                    Pending payments <ArrowClockwise size={16} />
-                  </span>
-                  <div className="stat-number">
-                    {pendingPayments}
-                    <small>payments</small>
-                  </div>
-                  <span className="stat-foot">
-                    Awaiting payment confirmation
-                  </span>
+                  {overview ? (
+                    <button className="text-link" onClick={() => setPage("Transactions")}>
+                      View all transactions <ArrowRight />
+                    </button>
+                  ) : (
+                    total > 25 && (
+                      <div className="pagination">
+                        <button
+                          className="icon-button"
+                          aria-label="Previous page"
+                          disabled={pageIndex === 1}
+                          onClick={() => setPageIndex(pageIndex - 1)}
+                        >
+                          <CaretLeft />
+                        </button>
+                        <span>
+                          Page {pageIndex} of {Math.ceil(total / 25)}
+                        </span>
+                        <button
+                          className="icon-button"
+                          aria-label="Next page"
+                          disabled={pageIndex * 25 >= total}
+                          onClick={() => setPageIndex(pageIndex + 1)}
+                        >
+                          <CaretRight />
+                        </button>
+                      </div>
+                    )
+                  )}
                 </div>
               </section>
-              {page === "Overview" && (
-                <section className="middle-grid">
-                  <div className="chart-card panel">
-                    <div className="card-heading">
-                      <div>
-                        <h2>Payment activity</h2>
-                        <p>Collected volume over the last {range} days</p>
-                      </div>
-                      <span className="legend">
-                        <span /> Successful payments
-                      </span>
-                    </div>
-                    <ActivityChart
-                      days={Number(range)}
-                      now={now}
-                      values={report?.activity || [0, 0, 0, 0, 0, 0, 0]}
-                    />
-                  </div>
-                  <div className="applications-card panel">
+              {overview && (
+                <div className="lower">
+                  <section className="panel apps-card">
                     <div className="card-heading">
                       <h2>
-                        Your applications{" "}
-                        <span className="count">{apps.length}</span>
+                        Applications <span className="count">{apps.length}</span>
                       </h2>
                       <button
                         className="icon-button"
-                        onClick={() => setPage("Applications")}
+                        onClick={() => navigate("Applications")}
                         aria-label="View applications"
                       >
-                        <ArrowUpRight size={18} />
+                        <ArrowUpRight />
                       </button>
                     </div>
-                    <div className="app-list">
-                      {apps.slice(0, 3).map((a, i) => (
-                        <button
-                          key={a.id}
-                          onClick={() => {
-                            setAppFilter(a.id);
-                            setPage("Transactions");
-                          }}
-                        >
-                          <span className={`app-icon tone-${i % 3}`}>
-                            <Stack size={19} weight="fill" />
-                          </span>
-                          <span className="app-list-name">
-                            {a.name}
-                            <small>
-                              {Number(a.payment_count || 0)} transactions
-                            </small>
-                          </span>
-                          <span
-                            className={`status-dot ${a.active ? "" : "inactive"}`}
-                          />
-                        </button>
-                      ))}
-                      {apps.length === 0 && (
-                        <p className="empty">
-                          Add your first application to get an API key.
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      className="text-link"
-                      onClick={() => setPage("Applications")}
-                    >
-                      Manage applications <ArrowRight size={14} />
-                    </button>
-                  </div>
-                </section>
-              )}
-              <section className="transactions panel">
-                <div className="table-tools">
-                  <h2>
-                    {page === "Overview" ? "Recent transactions" : "Transactions"}
-                    <span className="count">{tableTotal}</span>
-                  </h2>
-                  <label className="search">
-                    <MagnifyingGlass size={14} />
-                    <input
-                      aria-label="Search transactions"
-                      placeholder="Search order, app or ID"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                    />
-                    <kbd>/</kbd>
-                  </label>
-                  <select
-                    aria-label="Filter status"
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value)}
-                  >
-                    {[
-                      "All statuses",
-                      "SUCCESS",
-                      "PENDING",
-                      "FAILED",
-                      "CREATING",
-                      "CANCELLED",
-                      "EXPIRED",
-                      "REFUNDED",
-                    ].map((s) => (
-                      <option key={s}>{s}</option>
+                    {apps.slice(0, 3).map((a) => (
+                      <button
+                        className="app-shortcut"
+                        key={a.id}
+                        onClick={() => {
+                          setAppFilter(a.id);
+                          navigate("Transactions");
+                        }}
+                      >
+                        <span className="app-icon">{a.name[0]}</span>
+                        <span>
+                          {a.name}
+                          <small>{money(a.payment_count || 0)} transactions</small>
+                        </span>
+                        <CaretRight />
+                      </button>
                     ))}
-                  </select>
-                  <button className="secondary" onClick={exportCsv}>
-                    <ArrowDown size={14} />
-                    Export
-                  </button>
-                </div>
-                <div className="table-scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Transaction</th>
-                        <th>Application</th>
-                        <th>Amount</th>
-                        <th>Status</th>
-                        <th>
-                          Date & time <ArrowDown size={11} />
-                        </th>
-                        <th>
-                          <span className="sr-only">Details</span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visiblePayments.map((p) => (
-                        <tr key={p.id} onClick={() => setDetail(p)}>
-                          <td>
-                            <span className="transaction-icon">
-                              <ArrowsLeftRight size={15} />
-                            </span>
-                            <span className="mono">{p.order_id}</span>
-                          </td>
-                          <td>{p.app_name}</td>
-                          <td className="amount">
-                            {money(Number(p.amount))}
-                            <span className="currency">MMK</span>
-                          </td>
-                          <td>
-                            <Status status={p.status} />
-                          </td>
-                          <td className="date">{when(p.created_at)}</td>
-                          <td>
-                            <button
-                              className="icon-button"
-                              aria-label={`View ${p.order_id}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setDetail(p);
-                              }}
-                            >
-                              <DotsThree size={21} />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {filtered.length === 0 && (
-                    <div className="empty">
-                      <MagnifyingGlass size={25} />
-                      <h3>No transactions found</h3>
-                      <p>
-                        Try another filter, or create a payment through your
-                        app.
-                      </p>
-                    </div>
-                  )}
-                </div>
-                <div className="table-footer">
-                  <span>
-                    Showing {visiblePayments.length} of {tableTotal} matching
-                    transactions
-                  </span>
-                  {page !== "Overview" && tableTotal > 25 && (
-                    <div className="pagination">
-                      <button
-                        disabled={pageIndex === 1}
-                        onClick={() => setPageIndex(pageIndex - 1)}
-                      >
-                        Previous
+                    {!apps.length && (
+                      <button className="text-link" onClick={() => setAdding(true)}>
+                        Add your first application
                       </button>
-                      <span>
-                        Page {pageIndex} /{" "}
-                        {Math.max(1, Math.ceil(tableTotal / 25))}
-                      </span>
-                      <button
-                        disabled={pageIndex * 25 >= tableTotal}
-                        onClick={() => setPageIndex(pageIndex + 1)}
-                      >
-                        Next
-                      </button>
-                    </div>
-                  )}
-                  {page === "Overview" && (
-                    <button onClick={() => setPage("Transactions")}>
-                      View all transactions <ArrowRight size={14} />
-                    </button>
-                  )}
+                    )}
+                  </section>
+                  <SetupChecklist compact />
                 </div>
-              </section>
+              )}
             </>
           )}
           {(page === "Applications" || page === "API keys") && (
-            <section className="panel app-management">
+            <section className="panel management">
               <div className="card-heading">
                 <div>
                   <h2>
-                    Applications <span className="count">{apps.length}</span>
+                    {page === "Applications" ? "Connected apps" : "Key management"}{" "}
+                    <span className="count">{apps.length}</span>
                   </h2>
                   <p>
-                    Each app has an isolated API key. Secret keys are shown only
-                    once.
+                    {page === "Applications"
+                      ? "Select an app to see its transactions or change webhook settings."
+                      : "Keys are shown once. Rotating or revoking a key ends its access immediately."}
                   </p>
                 </div>
-                <ShieldCheck size={25} />
+                <ShieldCheck />
               </div>
               {apps.length === 0 && (
                 <div className="empty">
-                  No applications yet. Add one to start accepting payments.
+                  <Stack />
+                  <h3>No applications yet</h3>
+                  <button className="text-link" onClick={() => setAdding(true)}>
+                    Add your first application
+                  </button>
                 </div>
               )}
-              {apps.map((a, i) => (
-                <div className="app-management-row" key={a.id}>
-                  <span className={`app-icon tone-${i % 3}`}>
-                    <Stack size={23} weight="fill" />
-                  </span>
-                  <div className="grow">
-                    <h3>{a.name}</h3>
-                    <code>{a.key_prefix}••••••••</code>
-                    <small>Created {when(a.created_at)}</small>
+              {apps.map((a) => (
+                <section key={a.id} className="app-row">
+                  <div className="app-main">
+                    <span className="app-icon">{a.name[0]}</span>
+                    <div className="app-title">
+                      <button
+                        onClick={() => {
+                          setAppFilter(a.id);
+                          navigate("Transactions");
+                        }}
+                      >
+                        {a.name}
+                        <ArrowUpRight />
+                      </button>
+                      {page === "Applications" ? (
+                        <small>{money(a.payment_count || 0)} transactions</small>
+                      ) : (
+                        <code>{a.key_prefix}••••••••</code>
+                      )}
+                    </div>
+                    <Status status={a.active ? "ACTIVE" : "REVOKED"} />
+                    <button
+                      className="secondary danger"
+                      disabled={!a.active}
+                      onClick={() => {
+                        setError("");
+                        setRevoking(a);
+                      }}
+                    >
+                      Revoke key
+                    </button>
                   </div>
-                  <Status status={a.active ? "ACTIVE" : "REVOKED"} />
+                  <div className="app-meta">
+                    {page === "Applications" && <code>{a.key_prefix}••••••••</code>}
+                    <span>Created {when(a.created_at)}</span>
+                  </div>
                   <AppTools
                     app={a}
                     onChange={load}
-                    onSecret={setNewKey}
+                    onSecret={(key) => showSecret(a.name, key)}
                     onError={setError}
                   />
-                  <button
-                    className="secondary danger"
-                    disabled={!a.active}
-                    onClick={() => revoke(a)}
-                  >
-                    Revoke key
-                  </button>
-                </div>
+                </section>
               ))}
             </section>
           )}
@@ -743,8 +788,7 @@ export default function Dashboard({ now }: { now: number }) {
               <div className="panel guide agent-prompt">
                 <div className="card-heading">
                   <div>
-                    <span className="step">INTEGRATE WITH AN AI AGENT</span>
-                    <h2>Give your agent the payment contract.</h2>
+                    <h2>AI integration prompt</h2>
                   </div>
                   <button
                     className="secondary"
@@ -755,10 +799,9 @@ export default function Dashboard({ now }: { now: number }) {
                   </button>
                 </div>
                 <p>
-                  Paste this into the AI agent working on your app. It includes
-                  this gateway’s URL, payment API, webhook verification, and
-                  testing requirements. Supply your app’s keys separately through
-                  its backend secrets.
+                  Paste this into the AI agent working on your app. It includes this gateway’s URL,
+                  payment API, webhook verification, and testing requirements. Supply your app’s
+                  keys separately through its backend secrets.
                 </p>
                 <details>
                   <summary>Preview prompt</summary>
@@ -771,28 +814,25 @@ export default function Dashboard({ now }: { now: number }) {
                 </details>
               </div>
               <div className="panel guide">
-                <span className="step">01 / CONNECT</span>
-                <h2>From your server, with a key.</h2>
+                <span className="step">Step 1</span>
+                <h2>Store your API key</h2>
                 <p>
-                  Add an application, copy its secret key, and keep it in your
-                  app’s server environment. Never put it in browser code.
+                  Add an application, copy its secret key, and keep it in your app’s server
+                  environment. Never put it in browser code.
                 </p>
-                <span className="step">02 / CREATE</span>
-                <h2>One order. One payment.</h2>
+                <span className="step">Step 2</span>
+                <h2>Create a payment</h2>
                 <p>
-                  Send an integer MMK amount and your unique order ID. The
-                  response includes a hosted checkout URL and an EMVCo QR
-                  string. Send your customer to checkout_url or render the QR in
-                  your own app.
+                  Send an integer MMK amount and your unique order ID. The response includes a
+                  hosted checkout URL and an EMVCo QR string. Send your customer to checkout_url or
+                  render the QR in your own app.
                 </p>
-                <span className="step">03 / CONFIRM</span>
-                <h2>Trust the payment record.</h2>
+                <span className="step">Step 3</span>
+                <h2>Confirm payment</h2>
                 <p>
-                  Read <code>GET /v1/payments/:id</code> from your server.
-                  Fulfill only when status is <code>SUCCESS</code> and the
-                  amount matches your order. Use{" "}
-                  <code>POST /v1/payments/:id/refresh</code> to reconcile
-                  delayed callbacks.
+                  Read <code>GET /v1/payments/:id</code> from your server. Fulfill only when status
+                  is <code>SUCCESS</code> and the amount matches your order. Use{" "}
+                  <code>POST /v1/payments/:id/refresh</code> to reconcile delayed callbacks.
                 </p>
                 <a
                   className="text-link"
@@ -817,21 +857,19 @@ export default function Dashboard({ now }: { now: number }) {
                   <code>{code}</code>
                 </pre>
                 <div className="code-note">
-                  Full setup, API reference, failure recovery, and examples are
-                  included in <code>docs/INTEGRATION.md</code>.
+                  Full setup, API reference, failure recovery, and examples are included in{" "}
+                  <code>docs/INTEGRATION.md</code>.
                 </div>
               </div>
             </section>
           )}
-          {(page === "Settings" || page === "Overview") && <SetupChecklist />}
+          {page === "Settings" && <SetupChecklist />}
           {page === "Settings" && (
             <section className="panel settings">
               <div className="card-heading">
                 <div>
                   <h2>Gateway configuration</h2>
-                  <p>
-                    Credentials stay on the server, in your environment file.
-                  </p>
+                  <p>Credentials stay on the server, in your environment file.</p>
                 </div>
                 <GearSix size={24} />
               </div>
@@ -843,9 +881,7 @@ export default function Dashboard({ now }: { now: number }) {
                 ["Provider", "MyanMyanPay · MMQR"],
                 [
                   "Provider connection",
-                  configured
-                    ? "Credentials configured"
-                    : "Credentials required",
+                  configured ? "Credentials configured" : "Credentials required",
                 ],
                 ["Currency", "MMK · whole kyat"],
                 ["Timezone", "Asia/Yangon"],
@@ -858,10 +894,9 @@ export default function Dashboard({ now }: { now: number }) {
               <div className="setup-note">
                 <ShieldCheck size={22} />
                 <p>
-                  Set MyanMyanPay credentials and your provider API URL in{" "}
-                  <code>.env</code>, then restart. Configure the callback URL as{" "}
-                  <code>PUBLIC_API_URL/webhooks/mmpay</code>. See the README for
-                  deployment instructions.
+                  Set MyanMyanPay credentials and your provider API URL in <code>.env</code>, then
+                  restart. Configure the callback URL as <code>PUBLIC_API_URL/webhooks/mmpay</code>.
+                  See the README for deployment instructions.
                 </p>
               </div>
             </section>
@@ -870,217 +905,164 @@ export default function Dashboard({ now }: { now: number }) {
           {page === "Settings" && <AuditLog />}
         </main>
       </div>
-      {toast && (
-        <div className="toast" role="status">
-          <Check size={17} />
+      {toast && !hasDialog && (
+        <div role="status" className="toast">
+          <Check />
           {toast}
         </div>
       )}
-      {(modal || newKey || detail) && (
-        <div
-          className="modal-backdrop"
-          onClick={() => {
-            setModal(null);
-            setDetail(null);
-          }}
-        >
-          <section
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label={
-              newKey
-                ? "New API key"
-                : detail
-                  ? "Transaction details"
+      {hasDialog && (
+        <Modal
+          title={
+            secret
+              ? "Save your secret"
+              : detail
+                ? "Transaction details"
+                : revoking
+                  ? "Revoke API key?"
                   : "Add application"
-            }
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              className="close icon-button"
-              aria-label="Close dialog"
-              onClick={() => {
-                setModal(null);
-                setDetail(null);
-                setNewKey("");
-              }}
-            >
-              <X size={20} />
-            </button>
-            {error && (
-              <p role="alert" className="form-error">
-                {error}
+          }
+          locked={busy || Boolean(secret && !saved)}
+          drawer={Boolean(detail)}
+          onClose={close}
+          error={error}
+          toast={toast}
+        >
+          {secret ? (
+            <>
+              <p>
+                Save the {secret.key.startsWith("whsec_") ? "webhook signing secret" : "API key"}{" "}
+                for <strong>{secret.app}</strong>. You won’t be able to view it again.
               </p>
-            )}
-            {newKey ? (
-              <>
-                <span className="eyebrow">SAVE THIS SECRET</span>
-                <h2>Your app is connected.</h2>
-                <p>
-                  Copy this secret now. It cannot be retrieved again. API key
-                  rotations invalidate the previous key immediately.
-                </p>
-                <div className="secret">
-                  <code>{newKey}</code>
-                </div>
-                <button className="primary" onClick={() => copy(newKey)}>
+              <code className="secret">{secret.key}</code>
+              <div className="action-row">
+                <button className="secondary" onClick={() => copy(secret.key)}>
                   <Copy />
                   Copy secret
                 </button>
-              </>
-            ) : detail ? (
-              <>
-                <span className="eyebrow">TRANSACTION DETAILS</span>
-                <h2>{detail.order_id}</h2>
-                <div className="detail-amount">
-                  {money(Number(detail.amount))} <small>MMK</small>
-                </div>
-                <Status status={detail.status} />
-                {[
-                  ["Application", detail.app_name],
-                  ["Payment ID", detail.id],
-                  ["Created", when(detail.created_at)],
-                  ["Description", detail.description || "—"],
-                ].map(([k, v]) => (
-                  <div className="setting-row" key={k}>
-                    <span>{k}</span>
-                    <strong>{v}</strong>
-                  </div>
-                ))}
-                {detail.qr && ["PENDING", "CREATING"].includes(detail.status) && (
-                  <PaymentQr
-                    value={detail.qr}
-                    expiresAt={detail.checkout_expires_at || new Date(Date.parse(detail.created_at) + 15 * 60 * 1000).toISOString()}
-                    orderId={detail.order_id}
-                  />
-                )}
                 <button
                   className="secondary"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      const p = await api(
-                        `admin/payments/${detail.id}/refresh`,
-                        "POST",
-                      );
-                      setDetail({ ...p, app_name: detail.app_name });
-                      await load();
-                      setToast("Payment reconciled with provider");
-                    } catch (e) {
-                      setError((e as Error).message);
-                      setDetail(null);
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
+                  onClick={() =>
+                    copy(
+                      (secret.key.startsWith("whsec_") ? "GATEWAY_WEBHOOK_SECRET" : "GATEWAY_KEY") +
+                        "=" +
+                        secret.key,
+                    )
+                  }
                 >
-                  <ArrowClockwise size={16} />{" "}
-                  {busy ? "Checking provider…" : "Refresh from provider"}
+                  <Code />
+                  Copy .env
                 </button>
-                <PaymentTimeline payment={detail} onError={setError} />
-              </>
-            ) : (
-              <form onSubmit={submit}>
-                <span className="eyebrow">A NEW CONNECTION</span>
-                <h2>Add an application.</h2>
-                <p>
-                  Give your app a name. A dedicated secret key will be generated
-                  and shown once.
-                </p>
-                <label className="form-label">
-                  Application name
-                  <input
-                    autoFocus
-                    required
-                    maxLength={60}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Application name"
-                  />
-                </label>
-                {error && (
-                  <p role="alert" className="form-error">
-                    {error}
-                  </p>
-                )}
-                <button className="primary" disabled={busy || !name.trim()}>
-                  {busy ? "Creating…" : "Create application"}
-                  <ArrowRight size={16} />
-                </button>
-              </form>
-            )}
-          </section>
-        </div>
-      )}
-    </div>
-  );
-}
-function Status({ status }: { status: string }) {
-  return (
-    <span
-      className={`badge ${["SUCCESS", "ACTIVE"].includes(status) ? "green" : ["PENDING", "CREATING"].includes(status) ? "yellow" : ["FAILED", "REVOKED"].includes(status) ? "red" : "neutral"}`}
-    >
-      <span />
-      {status === "SUCCESS"
-        ? "Successful"
-        : status.charAt(0) + status.slice(1).toLowerCase()}
-    </span>
-  );
-}
-function ActivityChart({
-  days,
-  now,
-  values,
-}: {
-  days: number;
-  now: number;
-  values: number[];
-}) {
-  const buckets = values;
-  if (values.every((value) => value === 0))
-    return <div className="empty">No collected payments in this period.</div>;
-  const max = Math.max(...buckets, 100000);
-  const ticks = [max, max * 0.75, max * 0.5, max * 0.25, 0];
-  return (
-    <div className="chart">
-      <div className="y-labels">
-        {ticks.map((v, i) => (
-          <span key={i}>{v >= 1000 ? `${Math.round(v / 1000)}k` : v}</span>
-        ))}
-      </div>
-      <div className="chart-plot">
-        <div className="grid-lines">
-          {ticks.map((_, i) => (
-            <span key={i} />
-          ))}
-        </div>
-        <div className="bars">
-          {buckets.map((value, i) => (
-            <div className="bar-group" key={i}>
-              <div
-                className="bar"
-                style={{
-                  height: `${Math.max((value / max) * 100, value ? 2 : 0)}%`,
-                }}
-                title={`${money(value)} MMK`}
-              >
-                <span>{money(value)} MMK</span>
               </div>
-              <span className="x-label">
-                {new Date(
-                  now - (((6 - i) * days) / 7) * 86400000,
-                ).toLocaleDateString("en-GB", {
-                  day: "2-digit",
-                  month: "short",
-                  timeZone: "Asia/Yangon",
-                })}
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
+              <label className="ack">
+                <input
+                  type="checkbox"
+                  checked={saved}
+                  onChange={(e) => setSaved(e.target.checked)}
+                />
+                I’ve saved this secret securely
+              </label>
+              <button className="primary wide" disabled={busy || !saved} onClick={close}>
+                Done
+              </button>
+            </>
+          ) : detail ? (
+            <>
+              <div className="detail-title">
+                <span>{money(detail.amount)} MMK</span>
+                <Status status={detail.status} />
+              </div>
+              {[
+                ["Order ID", detail.order_id],
+                ["Application", detail.app_name],
+                ["Payment ID", detail.id],
+                ["Created", when(detail.created_at) + " MMT"],
+                ["Description", detail.description || "—"],
+              ].map(([label, value]) => (
+                <div key={label} className="setting-row">
+                  <span>{label}</span>
+                  <strong>{value}</strong>
+                </div>
+              ))}
+              {detail.qr && ["PENDING", "CREATING"].includes(detail.status) && (
+                <PaymentQr
+                  value={detail.qr}
+                  expiresAt={
+                    detail.checkout_expires_at ||
+                    new Date(Date.parse(detail.created_at) + 900000).toISOString()
+                  }
+                  orderId={detail.order_id}
+                />
+              )}
+              <button
+                className="secondary wide"
+                disabled={busy}
+                onClick={() =>
+                  action(async () => {
+                    const updated = await api("admin/payments/" + detail.id + "/refresh", "POST");
+                    setDetail({ ...updated, app_name: detail.app_name });
+                    await load();
+                    setToast("Payment status updated");
+                  })
+                }
+              >
+                <ArrowClockwise />
+                {busy ? "Checking provider…" : "Refresh from provider"}
+              </button>
+              <PaymentTimeline payment={detail} onError={setError} />
+            </>
+          ) : revoking ? (
+            <>
+              <p>
+                <strong>{revoking.name}</strong> will lose API access immediately. Existing payment
+                history will be kept.
+              </p>
+              <div className="action-row">
+                <button className="secondary" data-autofocus disabled={busy} onClick={close}>
+                  Cancel
+                </button>
+                <button
+                  className="primary destructive"
+                  disabled={busy}
+                  onClick={() =>
+                    action(async () => {
+                      await api("admin/apps/" + revoking.id + "/key", "DELETE");
+                      setRevoking(null);
+                      await load();
+                      setToast("API key revoked");
+                    })
+                  }
+                >
+                  Revoke key
+                </button>
+              </div>
+            </>
+          ) : (
+            <form onSubmit={submit}>
+              <p>Enter a name for your application. Its new API key will appear once.</p>
+              <Field>
+                <Label>Application name</Label>
+                <Input
+                  data-autofocus
+                  required
+                  maxLength={60}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Application name"
+                />
+              </Field>
+              <div className="action-row">
+                <Button type="button" className="secondary" disabled={busy} onClick={close}>
+                  Cancel
+                </Button>
+                <Button type="submit" className="primary" disabled={busy || !name.trim()}>
+                  {busy ? "Creating…" : "Create application"}
+                </Button>
+              </div>
+            </form>
+          )}
+        </Modal>
+      )}
     </div>
   );
 }

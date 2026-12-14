@@ -1,13 +1,12 @@
 "use client";
+import { Brand } from "../components/brand";
 export default function ErrorPage({ reset }: { reset: () => void }) {
   return (
-    <main className="checkout-shell">
-      <section className="panel checkout-card">
-        <div className="eyebrow">BYLE GATEWAY</div>
-        <h1>Your workspace is temporarily unavailable.</h1>
-        <p>
-          Check that the gateway API and PostgreSQL are running, then try again.
-        </p>
+    <main className="centered">
+      <section className="panel state-card">
+        <Brand />
+        <h1>Gateway unavailable</h1>
+        <p>We couldn’t load this page. Try again in a moment.</p>
         <button className="primary" onClick={reset}>
           Try again
         </button>

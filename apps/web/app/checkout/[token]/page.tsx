@@ -5,11 +5,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
   referrer: "no-referrer",
 };
-export default async function CheckoutPage({
-  params,
-}: {
-  params: Promise<{ token: string }>;
-}) {
+export default async function CheckoutPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  return <Checkout token={token} />;
+  return <Checkout key={token} token={token} />;
 }

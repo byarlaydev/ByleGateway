@@ -1,0 +1,449 @@
+.login {
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 18px;
+  background: white;
+}
+.identity,
+.receipt-stub {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: linear-gradient(147deg, #1235bb, #2654f2 42%, #1b3ad5 77%, #0b217c);
+  color: white;
+}
+.identity {
+  border-radius: 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: clamp(30px, 4vw, 68px);
+}
+.identity .brand,
+.identity .brand svg {
+  color: white;
+}
+.identity .brand {
+  font-size: 27px;
+}
+.identity .brand svg {
+  width: 40px;
+  height: 44px;
+}
+.identity-caption {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 16px;
+  font-size: 14px;
+  font-weight: 520;
+  letter-spacing: 0.005em;
+}
+.identity-caption::before {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: #ffffff55;
+}
+.identity-caption span:first-child {
+  order: -1;
+}
+.identity .weave {
+  z-index: -1;
+  mask-image: linear-gradient(transparent, black 18%, black 75%, transparent 97%);
+}
+.signin {
+  display: grid;
+  grid-template-rows: 1fr auto 1fr;
+  place-items: center;
+  padding: 40px;
+}
+.signin-body {
+  grid-row: 2;
+  width: min(100%, 385px);
+}
+.login-symbol {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 17px;
+  background: var(--ice);
+  color: var(--blue);
+  margin-bottom: 22px;
+}
+.login-symbol svg {
+  width: 28px;
+  height: 28px;
+}
+.signin h1 {
+  font-size: clamp(28px, 2.4vw, 35px);
+  letter-spacing: -0.055em;
+  margin-bottom: 12px;
+}
+.signin-body > p {
+  font-size: 16px;
+  max-width: 360px;
+}
+.signin form {
+  margin-top: 30px;
+  display: grid;
+  gap: 20px;
+}
+.signin input:not([type="checkbox"]) {
+  min-height: 50px;
+  padding-right: 48px;
+  font-size: 16px;
+}
+.signin button.primary {
+  min-height: 49px;
+  font-size: 16px;
+  border-radius: 11px;
+}
+.password-input {
+  position: relative;
+}
+.password-input button {
+  position: absolute;
+  right: 7px;
+  top: 7px;
+}
+.login-foot {
+  grid-row: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: end;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 36px;
+}
+.checkout {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+  gap: 20px;
+}
+.checkout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: min(100%, 790px);
+}
+.checkout-head > span + span {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 520;
+}
+.receipt {
+  width: min(100%, 790px);
+  display: grid;
+  grid-template-columns: 44% 56%;
+  background: white;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  box-shadow: 0 20px 52px -24px #1028682b;
+}
+.receipt-stub {
+  padding: 38px 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.receipt-stub .weave {
+  z-index: -1;
+  opacity: 0.59;
+  transform: scale(1.08);
+  mask-image: linear-gradient(transparent 18%, black 40%, black 60%, transparent 81%);
+}
+.merchant {
+  font-size: 17px;
+  font-weight: 600;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.receipt-value {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.receipt-value strong {
+  font: 780 36px/1.15 var(--title);
+  letter-spacing: -0.04em;
+}
+.stub-summary {
+  margin-top: auto;
+  padding-top: 150px;
+  font-size: 13px;
+  width: 100%;
+}
+.stub-summary p {
+  font-size: 15px;
+  color: white;
+  margin-bottom: 18px;
+}
+.stub-summary span {
+  color: #d0defe;
+  display: block;
+  margin-bottom: 4px;
+}
+.stub-summary strong {
+  font-weight: 600;
+}
+.receipt-body {
+  padding: 32px 35px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-height: 395px;
+  justify-content: center;
+  min-width: 0;
+  gap: 9px;
+}
+.receipt-body h1 {
+  font-size: 25px;
+}
+.receipt-body > p {
+  max-width: 38ch;
+}
+.receipt-symbol {
+  width: 64px;
+  height: 64px;
+  margin-bottom: 8px;
+}
+.receipt-symbol:not(.good) {
+  color: var(--amber);
+}
+.receipt-loading {
+  display: block;
+}
+.receipt-loading .receipt-body {
+  min-height: 285px;
+  gap: 18px;
+}
+.privacy,
+.sync-time {
+  text-align: center;
+  font-size: 12.5px;
+}
+.mobile-order {
+  display: none;
+}
+.payment-qr {
+  width: min(100%, 325px);
+  margin: 8px auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  background: white;
+}
+.mmqr-logo {
+  width: 39px;
+  height: auto;
+}
+.payment-qr-code {
+  display: block;
+  width: min(100%, 240px);
+  height: auto;
+}
+.payment-attribution {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.4;
+}
+.checkout-timer {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  width: 100%;
+  text-align: left;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  margin: 22px 0 16px;
+  color: var(--muted);
+}
+.checkout-timer strong {
+  color: var(--ink);
+  font-size: 16px;
+}
+.checkout-timer progress {
+  appearance: none;
+  width: 100%;
+  grid-column: 1/-1;
+  height: 4px;
+  border: 0;
+  background: var(--track);
+  border-radius: 5px;
+  overflow: hidden;
+}
+progress::-webkit-progress-bar {
+  background: var(--track);
+}
+progress::-webkit-progress-value {
+  background: var(--blue);
+}
+progress::-moz-progress-bar {
+  background: var(--blue);
+}
+.qr-download {
+  width: 100%;
+  min-height: 45px;
+  font-size: 15px;
+}
+.qr-window-warning {
+  font-size: 13px;
+  color: var(--amber);
+  margin-bottom: 12px;
+}
+@media (max-width: 820px) {
+  .signin {
+    padding: 30px;
+  }
+  .login {
+    grid-template-columns: 42% 58%;
+  }
+  .identity-caption {
+    display: none;
+  }
+  .receipt-stub,
+  .receipt-body {
+    padding: 25px;
+  }
+}
+@media (max-width: 700px) {
+  .login {
+    padding: 12px;
+    grid-template-columns: 1fr;
+    grid-template-rows: clamp(114px, 24svh, 190px) 1fr;
+  }
+  .identity {
+    padding: 22px;
+    border-radius: 17px;
+  }
+  .identity .brand {
+    font-size: 22px;
+  }
+  .identity .brand svg {
+    width: 30px;
+    height: 32px;
+  }
+  .identity .weave {
+    left: 10%;
+    opacity: 0.8;
+    mask-image: linear-gradient(110deg, transparent 15%, black 57%);
+  }
+  .signin {
+    padding: 36px 14px 16px;
+  }
+  .login-symbol {
+    display: none;
+  }
+  .signin h1 {
+    font-size: clamp(24px, 7.2vw, 30px);
+  }
+  .signin-body > p {
+    font-size: 15px;
+  }
+  .checkout {
+    justify-content: flex-start;
+    padding: 16px 12px;
+    gap: 14px;
+  }
+  .checkout-head,
+  .receipt {
+    max-width: 420px;
+  }
+  .checkout-head .brand {
+    font-size: 17px;
+    gap: 5px;
+  }
+  .checkout-head .brand svg {
+    width: 25px;
+    height: 27px;
+  }
+  .checkout-head > span + span {
+    font-size: 12px;
+  }
+  .receipt {
+    grid-template-columns: 100%;
+    border-radius: 17px;
+  }
+  .receipt-stub {
+    padding: 17px 20px;
+    gap: 5px;
+  }
+  .merchant {
+    font-size: 14px;
+  }
+  .receipt-stub .weave {
+    transform: translateX(32%);
+    mask-image: linear-gradient(90deg, transparent, black);
+  }
+  .receipt-value strong {
+    font-size: 28px;
+  }
+  .stub-summary {
+    display: none;
+  }
+  .receipt-body {
+    padding: 18px 16px;
+    gap: 6px;
+    min-height: 260px;
+  }
+  .receipt-body h1 {
+    font-size: 22px;
+  }
+  .receipt-body > p {
+    font-size: 13px;
+  }
+  .privacy {
+    max-width: 310px;
+  }
+  .mobile-order {
+    display: block;
+    width: 100%;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+  }
+  .mobile-order button {
+    font-weight: 650;
+    color: var(--blue);
+    min-height: 36px;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .mobile-order svg {
+    width: 14px;
+  }
+  .mobile-order button[data-open] svg {
+    transform: rotate(180deg);
+  }
+  .checkout-timer {
+    margin: 12px 0;
+  }
+  .payment-qr-code {
+    width: min(58vw, 27svh, 230px);
+  }
+  .mmqr-logo {
+    width: 33px;
+  }
+}
