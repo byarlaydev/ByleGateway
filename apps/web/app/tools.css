@@ -169,6 +169,15 @@
   gap: 14px;
   flex-wrap: wrap;
 }
+.app-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.confirmation-label {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .app-title {
   margin-right: auto;
   overflow-wrap: anywhere;
@@ -456,6 +465,12 @@ pre {
   }
   .app-main .badge {
     margin-right: auto;
+  }
+  .app-actions {
+    width: 100%;
+  }
+  .app-actions button {
+    flex: 1 0 auto;
   }
   .app-row .app-meta,
   .app-tools {

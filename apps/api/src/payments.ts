@@ -109,7 +109,7 @@ async function reconcilePayment(id: string, appId?: string) {
         const {
           rows: [app],
         } = await client.query(
-          "SELECT webhook_url,webhook_secret FROM apps WHERE id=$1",
+          "SELECT webhook_url,webhook_secret FROM apps WHERE id=$1 FOR SHARE",
           [current.app_id],
         );
         if (app.webhook_url && app.webhook_secret) {

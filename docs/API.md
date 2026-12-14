@@ -44,6 +44,7 @@ The Next.js checkout is `/checkout/:token`, polling through `/api/checkout/:toke
 | GET    | `/admin/setup`                 | Database connectivity, worker freshness, credential presence, HTTPS origin checks, last verified callback |
 | POST   | `/admin/apps`                  | Body `{ "name": "Byle Store" }`; return app and one-time key                                              |
 | POST   | `/admin/apps/:id/rotate-key`   | Immediately invalidate old key, activate replacement on same app; return one-time key                     |
+| DELETE | `/admin/apps/:id`              | Owner only. Send `{ "name": "Byle Store" }` with the exact app name. Returns `{ "deleted": true }`. |
 | DELETE | `/admin/apps/:id/key`          | Revoke app key without deleting history                                                                   |
 | POST   | `/admin/apps/:id/webhook`      | Body `{ "url": "https://your-app.com/webhooks/byle" }`; return one-time signing secret                    |
 | POST   | `/admin/payments/:id/refresh`  | Owner reconciliation                                                                                      |
@@ -63,6 +64,8 @@ Report query parameters:
 | `attention` | `true` to select stale pending/creating records, reconciliation errors, or failed deliveries |
 | `page`      | 1-based page, max 100000                                                                     |
 | `limit`     | 1–100; default 25                                                                            |
+
+Deleting an app requires an exact, case-sensitive name match (400 on mismatch). The gateway returns 409 if payments are still being created or pending, or if any webhook delivery is pending. Unknown or previously deleted apps return 404. Deletion permanently invalidates the app key and webhook secrets, blocks rotation and resends, and records `app.deleted`. Historical payments, CSV rows, checkout references and delivery attempts remain available. Deleted apps are excluded from the management list.
 
 `overview` returns `{apps,payments,summary,total,page,limit,activity,configured,mode}`. Summary (`total`, `successful`, `volume`, `pending`) covers **all** records in the selected app/date period. Search, status, and attention apply to the table/count/export, leaving summary cards consistent with the selected app/date period. Activity contains seven chronological collected-volume buckets spanning that period. Paging sorts by creation timestamp and ID. CSV uses a consistent database snapshot and a keyset cursor. Cells are quoted and formula-leading values are neutralized.
 

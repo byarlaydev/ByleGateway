@@ -40,6 +40,12 @@ For existing installations, back up the database, apply `db:migrate`, and restar
 
 [Live transactions](https://live-gateway.byle.me/?view=transactions) and [sandbox transactions](https://gateway.byle.me/?view=transactions) use separate databases and sign-ins. Choose **Live** or **Sandbox** at sign-in or in the dashboard header. Overview defaults to 30 days. Transactions opens the last 365 days and lets you filter by app, status and order. **API keys** lists connected apps, their lifetime transaction counts and their webhook controls.
 
+## Remove an application
+
+Open **API keys** in the intended Live or Sandbox dashboard. **Revoke key** stops API access while keeping the application and webhooks configured. You can rotate the key later. To remove an application permanently, choose **Delete app**, enter its exact name and confirm. This removes the app from the dashboard, disables its key and webhooks, and preserves the payment history and audit trail. Search Transactions by the original app name to find past orders.
+
+Resolve payments in progress and pending webhook deliveries before deleting. Deleting an app does not cancel payments or refund customers.
+
 ## Connect payments and app notifications
 
 Obtain merchant credentials and the API base URL from MyanMyanPay. Set `PUBLIC_API_URL` to your reachable HTTPS API origin without a trailing slash. Configure the provider callback as `PUBLIC_API_URL/webhooks/mmpay`. The official SDK selects sandbox endpoints when either credential contains `_test_`; use separate deployments/databases for sandbox and live operation.

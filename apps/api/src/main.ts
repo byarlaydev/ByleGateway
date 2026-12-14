@@ -22,6 +22,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import type { RawBodyRequest } from "@nestjs/common";
 import { db } from "./db";
+import { deleteApp } from "./delete-app";
 import { assertSame, equal, hash, paymentInput, publicHttpsOrigin, verifyCallback } from "./rules";
 import { provider, providerMode, upstream, providerReference, gatewayReference } from "./provider";
 import { checkout, event, find, reconcile, uuid } from "./payments";
@@ -36,11 +37,12 @@ const owner = (req: Request) => {
   )
     throw new UnauthorizedException();
 };
+const appKeyHash = (req: Request) =>
+  hash(req.headers.authorization?.replace(/^Bearer /, "") || "");
 async function appAuth(req: Request) {
-  const key = req.headers.authorization?.replace(/^Bearer /, "") || "";
   const { rows } = await db.query(
-    "SELECT id FROM apps WHERE key_hash=$1 AND active=true",
-    [hash(key)],
+    "SELECT id FROM apps WHERE key_hash=$1 AND active=true AND deleted_at IS NULL",
+    [appKeyHash(req)],
   );
   if (!rows[0]) throw new UnauthorizedException();
   return rows[0].id as string;
@@ -194,7 +196,7 @@ class GatewayController {
     ];
     const [apps, summary, count, payments, activity] = await Promise.all([
       db.query(
-        "SELECT id,name,key_prefix,active,created_at,webhook_url,(SELECT count(*) FROM payments WHERE app_id=apps.id) AS payment_count FROM apps ORDER BY created_at DESC",
+        "SELECT id,name,key_prefix,active,created_at,webhook_url,(SELECT count(*) FROM payments WHERE app_id=apps.id) AS payment_count FROM apps WHERE deleted_at IS NULL ORDER BY created_at DESC",
       ),
       db.query(
         `SELECT count(*) AS total,count(*) FILTER(WHERE status='SUCCESS') AS successful,COALESCE(sum(amount) FILTER(WHERE status='SUCCESS'),0)::text AS volume,count(*) FILTER(WHERE status IN ('CREATING','PENDING')) AS pending FROM payments WHERE created_at>=now()-make_interval(days=>$1::int) AND ($2::uuid IS NULL OR app_id=$2)`,
@@ -370,7 +372,10 @@ class GatewayController {
         [id],
       ),
       db.query(
-        "SELECT id,event_id,state,attempts,last_status,last_error,next_attempt_at,delivered_at FROM webhook_deliveries WHERE payment_id=$1 ORDER BY created_at DESC",
+        `SELECT d.id,d.event_id,d.state,d.attempts,d.last_status,d.last_error,d.next_attempt_at,
+          d.delivered_at,a.deleted_at IS NULL AS can_resend
+         FROM webhook_deliveries d JOIN apps a ON a.id=d.app_id
+         WHERE d.payment_id=$1 ORDER BY d.created_at DESC`,
         [id],
       ),
     ]);
@@ -382,7 +387,13 @@ class GatewayController {
   ) {
     owner(req);
     const { rows } = await db.query(
-      "UPDATE webhook_deliveries SET state='PENDING',attempts=0,next_attempt_at=now(),last_error=NULL WHERE id=$1 AND (lease_until IS NULL OR lease_until<now()) RETURNING payment_id",
+      `WITH target AS (
+        SELECT d.id FROM webhook_deliveries d JOIN apps a ON a.id=d.app_id
+        WHERE d.id=$1 AND a.deleted_at IS NULL FOR SHARE OF a
+      )
+      UPDATE webhook_deliveries SET state='PENDING',attempts=0,next_attempt_at=now(),last_error=NULL
+      WHERE id IN (SELECT id FROM target) AND (lease_until IS NULL OR lease_until<now())
+      RETURNING payment_id`,
       [uuid(id)],
     );
     if (!rows[0])
@@ -400,7 +411,7 @@ class GatewayController {
     owner(req);
     const key = `bg_${randomBytes(32).toString("hex")}`;
     const { rows } = await db.query(
-      "UPDATE apps SET key_hash=$2,key_prefix=$3,active=true WHERE id=$1 RETURNING id,name,key_prefix,active,created_at",
+      "UPDATE apps SET key_hash=$2,key_prefix=$3,active=true WHERE id=$1 AND deleted_at IS NULL RETURNING id,name,key_prefix,active,created_at",
       [uuid(id), hash(key), key.slice(0, 11)],
     );
     if (!rows[0]) throw new NotFoundException();
@@ -417,7 +428,7 @@ class GatewayController {
     const url = body?.url === "" ? null : await approveWebhookUrl(body?.url);
     const secret = url ? `whsec_${randomBytes(32).toString("hex")}` : null;
     const { rows } = await db.query(
-      "UPDATE apps SET webhook_url=$2,webhook_secret=$3 WHERE id=$1 RETURNING id,webhook_url",
+      "UPDATE apps SET webhook_url=$2,webhook_secret=$3 WHERE id=$1 AND deleted_at IS NULL RETURNING id,webhook_url",
       [id, url, secret ? seal(secret) : null],
     );
     if (!rows[0]) throw new NotFoundException();
@@ -456,13 +467,21 @@ class GatewayController {
     await auditLog("app.created", { appId: rows[0].id, name: rows[0].name });
     return { ...rows[0], key };
   }
+  @Delete("admin/apps/:id") async removeApp(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Body() body: { name?: unknown },
+  ) {
+    owner(req);
+    return deleteApp(uuid(id), body?.name);
+  }
   @Delete("admin/apps/:id/key") async revoke(
     @Req() req: Request,
     @Param("id") id: string,
   ) {
     owner(req);
     const result = await db.query(
-      "UPDATE apps SET active=false WHERE id=$1 RETURNING id",
+      "UPDATE apps SET active=false WHERE id=$1 AND deleted_at IS NULL RETURNING id",
       [uuid(id)],
     );
     if (!result.rowCount) throw new NotFoundException();
@@ -486,7 +505,13 @@ class GatewayController {
     const sdk = provider();
     const id = randomUUID();
     const { rows } = await db.query(
-      "INSERT INTO payments(id,app_id,order_id,amount,description,checkout_token) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(app_id,order_id) DO NOTHING RETURNING *",
+      // Revalidate the key under a shared lock so a concurrent deletion cannot miss this payment.
+      `WITH authorized AS (
+        SELECT id FROM apps WHERE id=$2 AND active AND key_hash=$7 AND deleted_at IS NULL FOR SHARE
+      )
+      INSERT INTO payments(id,app_id,order_id,amount,description,checkout_token)
+      SELECT $1,id,$3,$4,$5,$6 FROM authorized
+      ON CONFLICT(app_id,order_id) DO NOTHING RETURNING *`,
       [
         id,
         appId,
@@ -494,15 +519,18 @@ class GatewayController {
         input.amount,
         input.description,
         randomBytes(32).toString("hex"),
+        appKeyHash(req),
       ],
     );
     if (!rows[0]) {
       const {
         rows: [existing],
       } = await db.query(
-        "SELECT * FROM payments WHERE app_id=$1 AND order_id=$2",
-        [appId, input.orderId],
+        `SELECT p.* FROM payments p JOIN apps a ON a.id=p.app_id
+         WHERE p.app_id=$1 AND p.order_id=$2 AND a.active AND a.key_hash=$3 AND a.deleted_at IS NULL`,
+        [appId, input.orderId, appKeyHash(req)],
       );
+      if (!existing) throw new UnauthorizedException();
       assertSame(existing, input);
       return checkout(existing);
     }

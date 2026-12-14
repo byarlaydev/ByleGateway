@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { db } from "./db";
 
-export async function auditLog(action: string, detail: object = {}) {
-  await db.query(
+export async function auditLog(
+  action: string,
+  detail: object = {},
+  client: Pick<typeof db, "query"> = db,
+) {
+  await client.query(
     "INSERT INTO admin_audit(id,action,detail) VALUES($1,$2,$3)",
     [randomUUID(), action, JSON.stringify(detail)],
   );

@@ -106,7 +106,10 @@ async function handler(
     }
     if (!(await authenticated(token)))
       return json({ message: "Sign in to your workspace" }, 401);
+    const deletingApp =
+      req.method === "DELETE" && /^admin\/apps\/[a-f0-9-]{36}$/.test(route);
     if (!(
+      deletingApp ||
       route === "admin/overview" ||
       route === "admin/setup" ||
       route === "admin/payments/export" ||
@@ -130,7 +133,7 @@ async function handler(
           Authorization: `Bearer ${process.env.OWNER_TOKEN}`,
           "Content-Type": "application/json",
         },
-        body: req.method === "POST" ? await req.text() : undefined,
+        body: req.method === "POST" || deletingApp ? await req.text() : undefined,
         cache: "no-store",
         signal: AbortSignal.timeout(20000),
       },

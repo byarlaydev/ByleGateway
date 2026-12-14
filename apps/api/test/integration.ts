@@ -212,6 +212,9 @@ async function run() {
     assert.equal(new Set(duplicate.map((r) => r.body.id)).size, 1);
     assert.equal(creates, 1);
     const payment = duplicate[0].body;
+    const appPath = `/admin/apps/${a.body.id}`;
+    const removeApp = () => request(appPath, owner, "DELETE", { name: a.body.name });
+    assert.equal((await removeApp()).status, 409, "pending payment blocks deletion");
     assert.equal(Date.parse(payment.checkout_expires_at) - Date.parse(payment.created_at), 15 * 60 * 1000);
     assert.ok(records.has(providerReference(payment.id)));
     assert.equal(
@@ -326,6 +329,7 @@ async function run() {
     );
     assert.notEqual(queued[0].secret, hook.body.secret);
     assert.equal(unseal(queued[0].secret), hook.body.secret);
+    assert.equal((await removeApp()).status, 409, "pending webhook blocks deletion");
     let sent = 0;
     await tick(async (_url, encrypted, payload, eventId) => {
       sent++;
@@ -470,6 +474,78 @@ async function run() {
     const overview = await request("/admin/overview");
     assert.ok(!JSON.stringify(overview.body).includes(a.body.key));
     assert.ok(!JSON.stringify(overview.body).includes("key_hash"));
+
+    // Revoking keeps the app manageable. Deleting it removes access permanently.
+    assert.ok(overview.body.apps.some((app: { id: string }) => app.id === a.body.id));
+    const deleted = await removeApp();
+    assert.equal(deleted.status, 200);
+    assert.equal(deleted.body.deleted, true);
+    assert.equal((await removeApp()).status, 404);
+    assert.equal((await request(appPath + "/rotate-key", owner, "POST")).status, 404);
+    assert.equal(
+      (await request(appPath + "/webhook", owner, "POST", { url: "" })).status,
+      404,
+    );
+    assert.equal((await request(appPath + "/key", owner, "DELETE")).status, 404);
+    assert.equal(
+      (await request(`/admin/deliveries/${queued[0].id}/resend`, owner, "POST")).status,
+      409,
+    );
+    const { rows: [retained] } = await db.query(
+      "SELECT deleted_at,active,webhook_url,webhook_secret FROM apps WHERE id=$1",
+      [a.body.id],
+    );
+    assert.ok(retained.deleted_at);
+    assert.equal(retained.active, false);
+    assert.equal(retained.webhook_url, null);
+    assert.equal(retained.webhook_secret, null);
+    const after = await request("/admin/overview");
+    assert.deepEqual(after.body.apps.map((app: { id: string }) => app.id), [b.body.id]);
+    assert.equal(after.body.total, overview.body.total);
+    assert.deepEqual(after.body.summary, overview.body.summary);
+    const history = await request(`/admin/overview?search=${payment.id}`);
+    assert.equal(history.body.payments[0].app_name, a.body.name);
+    const events = await request(`/admin/payments/${payment.id}/events`);
+    assert.equal(events.body.deliveries[0].id, queued[0].id);
+    assert.equal(events.body.deliveries[0].state, "FAILED");
+    assert.equal(events.body.deliveries[0].can_resend, false);
+    const secrets = await db.query(
+      "SELECT secret FROM webhook_deliveries WHERE app_id=$1 AND secret<>''",
+      [a.body.id],
+    );
+    assert.equal(secrets.rowCount, 0);
+
+    // An active app requires an owner and its own exact confirmation, even after retries.
+    const otherPath = `/admin/apps/${b.body.id}`;
+    const confirm = { name: b.body.name };
+    assert.equal((await request(otherPath, b.body.key, "DELETE", confirm)).status, 401);
+    assert.equal((await request(otherPath, owner, "DELETE", {})).status, 400);
+    assert.equal(
+      (await request(otherPath, owner, "DELETE", { name: b.body.name.toLowerCase() })).status,
+      400,
+    );
+    const removeOther = () => request(otherPath, owner, "DELETE", confirm);
+    await db.query(
+      "INSERT INTO payments(id,app_id,order_id,amount,status) VALUES(gen_random_uuid(),$1,'creating-test',100,'CREATING')",
+      [b.body.id],
+    );
+    assert.equal((await removeOther()).status, 409, "payment creation blocks deletion");
+    assert.equal((await request(`/v1/payments/${other.body.id}`, b.body.key)).status, 200);
+    await db.query(
+      "UPDATE payments SET status='FAILED' WHERE app_id=$1 AND order_id='creating-test'",
+      [b.body.id],
+    );
+    const retries = await Promise.all([removeOther(), removeOther()]);
+    assert.deepEqual(retries.map((result) => result.status).sort(), [200, 404]);
+    assert.equal((await request(`/v1/payments/${other.body.id}`, b.body.key)).status, 401);
+    assert.equal((await request("/v1/payments", b.body.key, "POST", input)).status, 401);
+    assert.deepEqual((await request("/admin/overview")).body.apps, []);
+    const audit = await request("/admin/audit");
+    const deletions = audit.body.entries
+      .filter((entry: { action: string }) => entry.action === "app.deleted")
+      .map((entry: { detail: { appId: string } }) => entry.detail.appId);
+    assert.deepEqual(deletions.sort(), [a.body.id, b.body.id].sort());
+    console.log("App deletion passed for active and revoked keys, blocked operations and retained history.");
     console.log(
       "Integration passed: signed provider requests, PostgreSQL persistence, concurrent idempotency, isolation, validation, signed callbacks, authoritative status, monotonic transitions, amount mismatch, revocation, and secret redaction, hosted checkout privacy, automatic reconciliation, encrypted webhook outbox, retry exhaustion, expired lease recovery, event history, key rotation, full-database totals, pagination, and CSV export.",
     );

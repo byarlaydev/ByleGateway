@@ -155,6 +155,7 @@ export function PaymentTimeline({
         id: string;
         state: string;
         attempts: number;
+        can_resend?: boolean;
         last_status: number | null;
         last_error: string | null;
       }[];
@@ -212,9 +213,13 @@ export function PaymentTimeline({
                 {d.attempts} attempts · HTTP {d.last_status || "no response"}
                 {d.last_error ? ` · ${d.last_error}` : ""}
               </p>
-              <button className="secondary" disabled={busy} onClick={() => resend(d.id)}>
-                Resend notification
-              </button>
+              {d.can_resend === false ? (
+                <small>App deleted. Notifications are disabled.</small>
+              ) : (
+                <button className="secondary" disabled={busy} onClick={() => resend(d.id)}>
+                  Resend notification
+                </button>
+              )}
             </div>
           ))}
         </>

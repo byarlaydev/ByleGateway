@@ -66,6 +66,7 @@ CREATE INDEX IF NOT EXISTS admin_audit_created_idx ON admin_audit(created_at DES
 UPDATE payments SET checkout_expires_at=created_at+interval '15 minutes'
  WHERE checkout_expires_at>created_at+interval '15 minutes'
  AND NOT EXISTS(SELECT 1 FROM gateway_migrations WHERE version=4);
-INSERT INTO gateway_migrations(version) VALUES(1),(2),(3),(4) ON CONFLICT DO NOTHING;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+INSERT INTO gateway_migrations(version) VALUES(1),(2),(3),(4),(5) ON CONFLICT DO NOTHING;
 CREATE INDEX IF NOT EXISTS payments_created_idx ON payments(created_at DESC);
 `;

@@ -1,5 +1,9 @@
 # Operations and deployment
 
+## Application deletion
+
+Apply migration 5 before starting the updated API. It adds a nullable `apps.deleted_at` column. Existing apps stay enabled or revoked as configured. A deleted app keeps its ID and display name so payments remain identifiable. Use **API keys → Revoke key** when temporary suspension is enough.
+
 ## Local operation and upgrades
 
 Use `npm run db:migrate -w apps/api` before restarting upgraded services. The migration runs under a transaction/advisory lock, preserves existing records, adds the new worker/outbox/event tables and columns, and backfills missing checkout tokens. Versions are recorded in `gateway_migrations`. Future schema changes should append explicit versioned changes rather than alter existing deployed SQL assumptions.

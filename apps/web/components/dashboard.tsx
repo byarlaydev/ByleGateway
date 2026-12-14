@@ -37,6 +37,7 @@ import {
   UserCircle,
   WarningCircle,
   CreditCard,
+  Trash,
 } from "@phosphor-icons/react";
 import { AppTools, AuditLog, MfaSettings, PaymentTimeline, SetupChecklist } from "./gateway-tools";
 import { gatewayApiOrigin, integrationGuide, integrationPrompt } from "../lib/integration-prompt";
@@ -118,6 +119,8 @@ export default function Dashboard({
   const [appFilter, setAppFilter] = useState("all");
   const [adding, setAdding] = useState(false);
   const [revoking, setRevoking] = useState<App | null>(null);
+  const [deleting, setDeleting] = useState<App | null>(null);
+  const [confirmation, setConfirmation] = useState("");
   const [detail, setDetail] = useState<Payment | null>(null);
   const [secret, setSecret] = useState<Secret | null>(null);
   const [saved, setSaved] = useState(false);
@@ -133,7 +136,7 @@ export default function Dashboard({
   const [gatewayOrigin, setGatewayOrigin] = useState("");
   const loadId = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
-  const hasDialog = Boolean(adding || detail || secret || revoking);
+  const hasDialog = Boolean(adding || detail || secret || revoking || deleting);
   const overview = page === "Overview";
   const reporting = overview || page === "Transactions" || page === "Needs attention";
   const reportQuery = new URLSearchParams({
@@ -234,6 +237,8 @@ export default function Dashboard({
     if (busy || (secret && !saved)) return;
     setAdding(false);
     setRevoking(null);
+    setDeleting(null);
+    setConfirmation("");
     setDetail(null);
     setSecret(null);
     setName("");
@@ -265,6 +270,18 @@ export default function Dashboard({
     void action(async () => {
       const app = await api("admin/apps", "POST", { name: name.trim() });
       showSecret(app.name, app.key);
+      await load();
+    });
+  }
+  function removeApp(e: React.FormEvent) {
+    e.preventDefault();
+    if (!deleting || confirmation !== deleting.name) return;
+    void action(async () => {
+      await api("admin/apps/" + deleting.id, "DELETE", { name: confirmation });
+      setDeleting(null);
+      setConfirmation("");
+      setReport((old) => old && { ...old, apps: old.apps.filter((app) => app.id !== deleting.id) });
+      setToast("Application deleted. Transaction history kept.");
       await load();
     });
   }
@@ -808,16 +825,29 @@ const payment = await response.json();`;
                       <code>{a.key_prefix}••••••••</code>
                     </div>
                     <Status status={a.active ? "ACTIVE" : "REVOKED"} />
-                    <button
-                      className="secondary danger"
-                      disabled={!a.active}
-                      onClick={() => {
-                        setError("");
-                        setRevoking(a);
-                      }}
-                    >
-                      Revoke key
-                    </button>
+                    <div className="app-actions">
+                      <button
+                        className="secondary"
+                        disabled={!a.active}
+                        onClick={() => {
+                          setError("");
+                          setRevoking(a);
+                        }}
+                      >
+                        Revoke key
+                      </button>
+                      <button
+                        className="secondary danger"
+                        onClick={() => {
+                          setError("");
+                          setToast("");
+                          setConfirmation("");
+                          setDeleting(a);
+                        }}
+                      >
+                        <Trash size={16} /> Delete app
+                      </button>
+                    </div>
                   </div>
                   <div className="app-meta">
                     <span>{money(a.payment_count || 0)} total transactions</span>
@@ -980,7 +1010,9 @@ const payment = await response.json();`;
                 ? "Transaction details"
                 : revoking
                   ? "Revoke API key?"
-                  : "Add application"
+                  : deleting
+                    ? "Delete application?"
+                    : "Add application"
           }
           locked={busy || Boolean(secret && !saved)}
           drawer={Boolean(detail)}
@@ -1071,6 +1103,42 @@ const payment = await response.json();`;
               </button>
               <PaymentTimeline payment={detail} onError={setError} />
             </>
+          ) : deleting ? (
+            <form onSubmit={removeApp}>
+              <p>
+                This will permanently remove <strong>{deleting.name}</strong> from {modeLabel},
+                revoke its API key and disable its webhooks. Transaction history will stay
+                available.
+              </p>
+              <Field>
+                <Label className="confirmation-label">
+                  Type <strong>{deleting.name}</strong> to confirm
+                </Label>
+                <Input
+                  data-autofocus
+                  required
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={60}
+                  disabled={busy}
+                  value={confirmation}
+                  onChange={(e) => setConfirmation(e.target.value)}
+                />
+              </Field>
+              <div className="action-row">
+                <Button type="button" className="secondary" disabled={busy} onClick={close}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  className="primary destructive"
+                  disabled={busy || confirmation !== deleting.name}
+                >
+                  {busy ? "Deleting…" : "Delete app"}
+                </Button>
+              </div>
+            </form>
           ) : revoking ? (
             <>
               <p>

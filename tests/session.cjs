@@ -85,6 +85,17 @@ require("dotenv").config({ path: resolve(__dirname, "../.env"), quiet: true });
       headers: { Cookie: cookie, Origin: base },
     });
     assert.equal(revoke.status, 200);
+    const deletion = (name, origin = base, auth = cookie) =>
+      fetch(base + "/api/admin/apps/" + appId, {
+        method: "DELETE",
+        headers: { Cookie: auth, Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+    assert.equal((await deletion(data.name, base, "")).status, 401);
+    assert.equal((await deletion(data.name, "https://other.invalid")).status, 403);
+    assert.equal((await deletion("wrong app")).status, 400);
+    assert.equal((await deletion(data.name)).status, 200);
+    assert.equal((await deletion(data.name)).status, 404);
     const logout = await fetch(base + "/api/session", {
       method: "DELETE",
       headers: { Cookie: cookie, Origin: base },
@@ -112,7 +123,7 @@ require("dotenv").config({ path: resolve(__dirname, "../.env"), quiet: true });
       can_create: false,
     });
     console.log(
-      "Next.js proxy check passed: unauthorized access, CSRF rejection, owner login, database overview, app registration, rotation, query filters, CSV streaming, public checkout routing, setup checks, revocation, logout replay rejection, authenticated entry, and restricted database privileges.",
+      "Next.js proxy check passed: unauthorized access, CSRF rejection, owner login, database overview, app registration, rotation, query filters, CSV streaming, public checkout routing, setup checks, revocation, app deletion, logout replay rejection, authenticated entry, and restricted database privileges.",
     );
   } finally {
     if (appId) await db.query("DELETE FROM apps WHERE id=$1", [appId]);
