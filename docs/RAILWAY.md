@@ -33,6 +33,8 @@ Keep one replica per application service: login/API throttling is per process. C
 
 ## Enable real payments
 
-Set `MMPAY_APP_ID`, `MMPAY_PUBLISHABLE_KEY`, `MMPAY_SECRET_KEY`, and your provider-assigned `MMPAY_API_BASE_URL` on `api` only. Set the provider callback to `https://gateway-production-d73b.up.railway.app/webhooks/mmpay`. Add your apps' exact notification hostnames to `WEBHOOK_ALLOWED_HOSTS`. Redeploy `api`, then use the dashboard Setup checks and perform a merchant sandbox payment before enabling live credentials. Credentials are intentionally absent from the initial deployment.
+Set `MMPAY_APP_ID`, `MMPAY_PUBLISHABLE_KEY`, `MMPAY_SECRET_KEY`, and your provider-assigned `MMPAY_API_BASE_URL` on `api` only. Set the provider callback to `https://gateway-production-d73b.up.railway.app/webhooks/mmpay`. Redeploy `api` to load those settings. Credentials are intentionally absent from the initial deployment.
+
+Add each app’s public notification hostname under **API keys → Webhook allowlist → Add hostname**, then save its full HTTPS URL under **Keys & webhooks**. Dashboard changes require no redeploy. For read-only server entries, set `WEBHOOK_ALLOWED_HOSTS` on `api` and redeploy it. Run the dashboard Setup checks and perform a merchant sandbox payment before enabling live credentials.
 
 Integration clients use `https://gateway-production-d73b.up.railway.app/v1/payments`; see [INTEGRATION.md](INTEGRATION.md) for authentication, idempotency, and signed notifications.

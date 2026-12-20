@@ -2,7 +2,8 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { Disclosure, DisclosureButton, DisclosurePanel } from "@headlessui/react";
-import { CaretDown } from "@phosphor-icons/react";
+import { CaretDown, ShieldCheck } from "@phosphor-icons/react";
+import { webhookHostname } from "./webhook-allowlist";
 import { Modal } from "./controls";
 import type { App, Payment } from "./models";
 async function request(path: string, method = "GET", body?: unknown) {
@@ -24,11 +25,13 @@ async function request(path: string, method = "GET", body?: unknown) {
 }
 export function AppTools({
   app,
+  onAllowlist,
   onChange,
   onSecret,
   onError,
 }: {
   app: App;
+  onAllowlist: (hostname: string) => void;
   onChange: () => Promise<void>;
   onSecret: (secret: string) => void;
   onError: (message: string) => void;
@@ -93,10 +96,21 @@ export function AppTools({
             />
           </label>
           <p>
-            Paste your app’s public HTTPS endpoint on an approved hostname. Saving checks its public
-            address and generates a signing secret. Empty the URL to disable future notifications.
-            Queued deliveries keep their original destination and secret.
+            Allow the hostname first, then save the full HTTPS URL to generate a signing secret.
+            Clear the URL to disable future notifications. Queued deliveries keep their original
+            destination and secret.
           </p>
+          <button
+            type="button"
+            className="text-link"
+            disabled={busy}
+            onClick={() => {
+              setSaveError("");
+              onAllowlist(webhookHostname(url));
+            }}
+          >
+            <ShieldCheck /> Manage webhook allowlist
+          </button>
           {saveError && (
             <p role="alert" className="form-error">
               {saveError}

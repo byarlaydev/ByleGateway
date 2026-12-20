@@ -42,6 +42,7 @@ import {
 import { AppTools, AuditLog, MfaSettings, PaymentTimeline, SetupChecklist } from "./gateway-tools";
 import { gatewayApiOrigin, integrationGuide, integrationPrompt } from "../lib/integration-prompt";
 import { McpSetup } from "./mcp-setup";
+import { WebhookAllowlist } from "./webhook-allowlist";
 import { EnvironmentSwitch } from "./environment-switch";
 import {
   dashboardPath,
@@ -118,6 +119,7 @@ export default function Dashboard({
   const [range, setRange] = useState(defaultRange(initialPage));
   const [appFilter, setAppFilter] = useState("all");
   const [adding, setAdding] = useState(false);
+  const [allowlistFor, setAllowlistFor] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<App | null>(null);
   const [deleting, setDeleting] = useState<App | null>(null);
   const [confirmation, setConfirmation] = useState("");
@@ -493,6 +495,11 @@ const payment = await response.json();`;
                 </div>
               )}
             </div>
+            {page === "API keys" && (
+              <Button className="secondary" onClick={() => setAllowlistFor("")}>
+                <ShieldCheck /> Webhook allowlist
+              </Button>
+            )}
             {reporting && (
               <div className="filters">
                 <Filter
@@ -855,6 +862,7 @@ const payment = await response.json();`;
                   </div>
                   <AppTools
                     app={a}
+                    onAllowlist={setAllowlistFor}
                     onChange={load}
                     onSecret={(key) => showSecret(a.name, key)}
                     onError={setError}
@@ -995,7 +1003,16 @@ const payment = await response.json();`;
           {page === "Settings" && <AuditLog />}
         </main>
       </div>
-      {toast && !hasDialog && (
+      {allowlistFor !== null && (
+        <WebhookAllowlist
+          apps={apps}
+          environment={mode === "unconfigured" ? "this gateway" : modeLabel}
+          suggested={allowlistFor}
+          api={api}
+          onClose={() => setAllowlistFor(null)}
+        />
+      )}
+      {toast && !hasDialog && allowlistFor === null && (
         <div role="status" className="toast">
           <Check />
           {toast}

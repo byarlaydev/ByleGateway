@@ -1,18 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { db } from "../src/db";
+import { normalizeWebhookHost, publicAddress } from "../src/webhook-hosts";
 import {
-  publicAddress,
   validateWebhookUrl,
   approveWebhookUrl,
   seal,
   unseal,
   deliverySignature,
 } from "../src/webhooks";
-test("webhook URLs require approved HTTPS destinations", () => {
+test("webhook URLs require approved HTTPS destinations", async (t) => {
+  t.mock.method(db, "query", async () => ({ rowCount: 0 }));
   process.env.WEBHOOK_ALLOWED_HOSTS = "payments.example.com";
   assert.equal(
-    validateWebhookUrl("https://payments.example.com/webhook"),
+    await validateWebhookUrl("https://payments.example.com/webhook"),
     "https://payments.example.com/webhook",
   );
   for (const url of [
@@ -23,7 +25,7 @@ test("webhook URLs require approved HTTPS destinations", () => {
     "https://payments.example.com/#secret",
     "file:///etc/passwd",
   ])
-    assert.throws(() => validateWebhookUrl(url));
+    await assert.rejects(() => validateWebhookUrl(url));
   for (const address of [
     "127.0.0.1",
     "10.0.0.1",
@@ -157,4 +159,28 @@ test("outgoing sender pins vetted DNS and signs the exact body", async (t) => {
     ),
   );
   assert.equal(requests, 1);
+});
+
+test("dashboard hostnames are exact, canonical names only", () => {
+  assert.equal(normalizeWebhookHost(" Hooks.Example.COM "), "hooks.example.com");
+  for (const host of [
+    undefined, 4, [], "localhost", "api.local", "hooks.localhost", "server.internal",
+    "https://example.com", "hooks.example.com:443", "*.example.com", "example.com/path",
+    "127.0.0.1", "[::1]", "1.2.3.0xff", "user@example.com", "example.com#frag",
+    "api..example.com", "-hooks.example.com", "hooks.example.com.", "a".repeat(64) + ".com",
+    "hooks.example.com,other.com", "bad host.com",
+  ]) assert.throws(() => normalizeWebhookHost(host));
+});
+
+test("a removed dashboard host stops queued attempts before DNS or HTTPS", async (t) => {
+  const dns = (await import("node:dns/promises")).default;
+  const { sendWebhook } = await import("../src/webhooks");
+  let listed = true;
+  t.mock.method(db, "query", async () => ({ rowCount: listed ? 1 : 0 }));
+  const lookup = t.mock.method(dns, "lookup", async () => [{ address: "8.8.8.8", family: 4 }]);
+  const url = "https://hooks.example.com/webhooks/byle";
+  assert.equal(await approveWebhookUrl(url), url);
+  listed = false;
+  await assert.rejects(() => sendWebhook(url, "", "{}", "event"), /allowlist/);
+  assert.equal(lookup.mock.callCount(), 1);
 });

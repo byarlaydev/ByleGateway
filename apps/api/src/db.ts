@@ -67,6 +67,10 @@ UPDATE payments SET checkout_expires_at=created_at+interval '15 minutes'
  WHERE checkout_expires_at>created_at+interval '15 minutes'
  AND NOT EXISTS(SELECT 1 FROM gateway_migrations WHERE version=4);
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
-INSERT INTO gateway_migrations(version) VALUES(1),(2),(3),(4),(5) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS webhook_hosts (
+ hostname text PRIMARY KEY CHECK(hostname=lower(hostname) AND length(hostname) BETWEEN 3 AND 253),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO gateway_migrations(version) VALUES(1),(2),(3),(4),(5),(6) ON CONFLICT DO NOTHING;
 CREATE INDEX IF NOT EXISTS payments_created_idx ON payments(created_at DESC);
 `;

@@ -95,11 +95,15 @@ For an embedded flow, `payment.qr` is the raw EMVCo string. Render it with your 
 
 ## 4. Receive signed status notifications
 
-1. Add your exact webhook hostname to gateway `WEBHOOK_ALLOWED_HOSTS` and set a separate random `WEBHOOK_ENCRYPTION_KEY`.
-2. Restart the gateway.
-3. In **API keys → Keys & webhooks**, save your HTTPS endpoint.
-4. Copy the one-time `whsec_...` secret into **your app’s** backend configuration.
-5. Process events idempotently. Any 2xx acknowledges receipt; non-2xx responses retry.
+The gateway operator must configure a stable, random `WEBHOOK_ENCRYPTION_KEY` once on the gateway API. Keep that key on the gateway.
+
+1. In the intended Live or Sandbox dashboard, open **API keys → Webhook allowlist → Add hostname**. The same control is available inside **Keys & webhooks**. If the hostname is already listed, go to step 3.
+2. Enter only the public hostname, such as `hooks.example.com`. Omit the scheme, port, path and wildcards. Each subdomain needs its own entry. All DNS answers must be public.
+3. Under **API keys → Keys & webhooks** for the receiving app, save the full URL, such as `https://hooks.example.com/webhooks/byle`. Use HTTPS on port 443 without redirects.
+4. Save the one-time `whsec_...` secret as `GATEWAY_WEBHOOK_SECRET` in the receiving app’s backend.
+5. Process events idempotently. Any 2xx acknowledges receipt. Other responses trigger retries.
+
+Dashboard changes take effect without a restart for all apps in that environment. Removing a hostname blocks later attempts, including retries, while preserving app URLs and signing secrets. The dashboard shows hostnames from `WEBHOOK_ALLOWED_HOSTS` as read-only. See [delivery operations](OPERATIONS.md#app-webhook-delivery) before changing a shared host.
 
 Signature verification must use the **exact incoming body bytes**, before JSON parsing. For a Node.js backend:
 

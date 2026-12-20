@@ -52,7 +52,12 @@ Obtain merchant credentials and the API base URL from MyanMyanPay. Set `PUBLIC_A
 
 Register an application and copy its key. Your app backend calls `POST /v1/payments`; the response includes `checkout_url` and QR data. Send customers to the hosted URL or render the QR in your own app. Never expose your app key in browser code, and fulfill orders only from a verified payment record or signed notification checked against your order database.
 
-For outgoing notifications, set `WEBHOOK_ALLOWED_HOSTS` to your exact app hostnames (comma-separated). In **API keys**, open **Keys & webhooks**, enter an HTTPS endpoint, and save its one-time signing secret. Private, loopback, and link-local addresses are blocked; DNS answers are validated and pinned for each request. No Redis or separate message broker is required.
+To receive signed payment notifications, choose the correct Live or Sandbox dashboard.
+
+1. Open **API keys → Webhook allowlist → Add hostname**. Enter the exact public hostname, such as `hooks.example.com`. You can also add it inside **Keys & webhooks**.
+2. In the app’s **Keys & webhooks**, save the full HTTPS URL, such as `https://hooks.example.com/webhooks/byle`. Store the one-time signing secret in your app’s backend.
+
+The allowlist applies to every app in that environment. Dashboard changes take effect without a restart. Hostnames configured through `WEBHOOK_ALLOWED_HOSTS` remain available as read-only entries. The gateway checks DNS and pins a public address for each request.
 
 - [Connect an AI coding agent through the read-only MCP server](docs/INTEGRATION.md#connect-a-coding-agent)
 - [Integration walkthrough and webhook verification](docs/INTEGRATION.md)

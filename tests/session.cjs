@@ -18,6 +18,8 @@ require("dotenv").config({ path: resolve(__dirname, "../.env"), quiet: true });
     assert.ok(!html.includes("BG-1048"));
     assert.ok(!html.includes("demo"));
     assert.equal((await fetch(base + "/api/admin/overview")).status, 401);
+    const hostPath = base + "/api/admin/webhook-hosts";
+    assert.equal((await fetch(hostPath)).status, 401);
     assert.equal(
       (
         await fetch(base + "/api/session", {
@@ -40,6 +42,23 @@ require("dotenv").config({ path: resolve(__dirname, "../.env"), quiet: true });
     });
     assert.equal(overview.status, 200);
     assert.equal(typeof (await overview.json()).configured, "boolean");
+    const hosts = await fetch(hostPath, { headers: { Cookie: cookie } });
+    assert.equal(hosts.status, 200);
+    assert.ok(Array.isArray((await hosts.json()).hosts));
+    const changeHost = (method, hostname, origin = base, auth = cookie) =>
+      fetch(hostPath, {
+        method,
+        headers: { Cookie: auth, Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ hostname }),
+      });
+    const missingHost = randomUUID() + ".example.com";
+    for (const method of ["POST", "DELETE"]) {
+      assert.equal((await changeHost(method, missingHost, base, "")).status, 401);
+      assert.equal((await changeHost(method, missingHost, "https://other.invalid")).status, 403);
+    }
+    assert.equal((await changeHost("POST", "*.example.com")).status, 400);
+    assert.equal((await changeHost("DELETE", "")).status, 400);
+    assert.equal((await changeHost("DELETE", missingHost)).status, 404);
     const app = await fetch(base + "/api/admin/apps", {
       method: "POST",
       headers: {

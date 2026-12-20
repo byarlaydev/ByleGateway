@@ -46,12 +46,17 @@ The Next.js checkout is `/checkout/:token`, polling through `/api/checkout/:toke
 | POST   | `/admin/apps/:id/rotate-key`   | Immediately invalidate old key, activate replacement on same app; return one-time key                     |
 | DELETE | `/admin/apps/:id`              | Owner only. Send `{ "name": "Byle Store" }` with the exact app name. Returns `{ "deleted": true }`. |
 | DELETE | `/admin/apps/:id/key`          | Revoke app key without deleting history                                                                   |
+| GET    | `/admin/webhook-hosts`         | List allowed webhook hostnames and their sources in this environment                                     |
+| POST   | `/admin/webhook-hosts`         | Add a public hostname with `{ "hostname": "hooks.example.com" }`                                           |
+| DELETE | `/admin/webhook-hosts`         | Remove a dashboard entry with the same JSON body                                                          |
 | POST   | `/admin/apps/:id/webhook`      | Body `{ "url": "https://your-app.com/webhooks/byle" }`; return one-time signing secret                    |
 | POST   | `/admin/payments/:id/refresh`  | Owner reconciliation                                                                                      |
 | GET    | `/admin/payments/:id/events`   | Latest 200 timeline events and all delivery summaries                                                     |
 | POST   | `/admin/deliveries/:id/resend` | Requeue original event with original destination/secret; 409 while leased                                 |
 
-Webhook URLs must use HTTPS/443, have no credentials or fragment, and match `WEBHOOK_ALLOWED_HOSTS` exactly. Saving validates that every DNS address is public before changing the URL or signing secret. Saving always creates a new signing secret. An empty URL disables **future** notifications; existing queued deliveries retain their snapshot destination/secret. Do not configure secrets in URL query parameters. All owner mutation routes require the owner token; Next.js proxy mutations additionally require same-origin browser requests.
+All three `/admin/webhook-hosts` methods return the current list, for example `{"hosts":[{"hostname":"hooks.example.com","source":"dashboard"}]}`. Entries with source `environment` come from `WEBHOOK_ALLOWED_HOSTS` and are read-only. Use an exact, publicly resolvable hostname without a scheme, port, path or wildcard. Changes apply to all apps in the current environment at URL save and on each delivery attempt, including retries. Removing a host preserves configured URLs and secrets. Owner routes require the owner token. The dashboard proxy also requires a same-origin browser request for mutations.
+
+Webhook URLs must use HTTPS on port 443, have no credentials or fragment, and match an allowed hostname exactly. Saving validates that every DNS address is public before changing the URL or signing secret. Saving a URL generates a new signing secret. An empty URL disables **future** notifications. Existing queued deliveries retain their original destination and secret. Do not configure secrets in URL query parameters.
 
 Report query parameters:
 

@@ -6,44 +6,10 @@ import {
   createHmac,
   randomBytes,
 } from "node:crypto";
-import { lookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
 import { request } from "node:https";
-const blocked = new BlockList();
-for (const [address, prefix] of [
-  ["0.0.0.0", 8],
-  ["10.0.0.0", 8],
-  ["100.64.0.0", 10],
-  ["127.0.0.0", 8],
-  ["169.254.0.0", 16],
-  ["172.16.0.0", 12],
-  ["192.168.0.0", 16],
-  ["192.0.0.0", 24],
-  ["198.18.0.0", 15],
-  ["224.0.0.0", 4],
-  ["240.0.0.0", 4],
-] as const)
-  blocked.addSubnet(address, prefix, "ipv4");
-for (const [address, prefix] of [
-  ["::", 128],
-  ["::1", 128],
-  ["::", 96],
-  ["64:ff9b::", 96],
-  ["2002::", 16],
-  ["2001::", 32],
-  ["fc00::", 7],
-  ["fe80::", 10],
-  ["ff00::", 8],
-] as const)
-  blocked.addSubnet(address, prefix, "ipv6");
-export function publicAddress(address: string, family: number) {
-  return (
-    isIP(address) === family &&
-    !(family === 6 && address.toLowerCase().startsWith("::ffff:")) &&
-    !blocked.check(address, family === 6 ? "ipv6" : "ipv4")
-  );
-}
-export function validateWebhookUrl(value: unknown) {
+import { webhookAddresses, webhookHostAllowed } from "./webhook-hosts";
+
+export async function validateWebhookUrl(value: unknown) {
   if (typeof value !== "string" || value.length > 2048)
     throw new BadRequestException("Invalid webhook URL");
   let url: URL;
@@ -52,20 +18,10 @@ export function validateWebhookUrl(value: unknown) {
   } catch {
     throw new BadRequestException("Invalid webhook URL");
   }
-  const allowed = (process.env.WEBHOOK_ALLOWED_HOSTS || "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase());
-  if (
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.hash ||
-    (url.port && url.port !== "443") ||
-    !allowed.includes(url.hostname.toLowerCase())
-  )
-    throw new BadRequestException(
-      "Use an HTTPS webhook on a hostname listed in WEBHOOK_ALLOWED_HOSTS",
-    );
+  if (url.protocol !== "https:" || url.username || url.password || value.includes("#") || url.port)
+    throw new BadRequestException("Use an HTTPS URL on port 443 without credentials or a fragment.");
+  if (!(await webhookHostAllowed(url.hostname)))
+    throw new BadRequestException("Add this hostname to the webhook allowlist under API keys first.");
   return url.toString();
 }
 function encryptionKey() {
@@ -109,31 +65,9 @@ export function deliverySignature(
     .update(`${timestamp}.${payload}`)
     .digest("hex");
 }
-async function webhookAddresses(url: URL) {
-  let dnsTimer: ReturnType<typeof setTimeout> | undefined;
-  let addresses: Awaited<ReturnType<typeof lookup>>[];
-  try {
-    addresses = await Promise.race([
-      lookup(url.hostname, { all: true }),
-      new Promise<never>((_, reject) => {
-        dnsTimer = setTimeout(() => reject(new Error("DNS timeout")), 5000);
-      }),
-    ]);
-  } catch {
-    throw new BadRequestException("Cannot resolve webhook hostname. Check the URL and try again.");
-  } finally {
-    clearTimeout(dnsTimer);
-  }
-  if (
-    !addresses.length ||
-    addresses.some((a) => !publicAddress(a.address, a.family))
-  )
-    throw new BadRequestException("Webhook must resolve only to public internet addresses. Private and local addresses are blocked.");
-  return addresses;
-}
 export async function approveWebhookUrl(value: unknown) {
-  const url = validateWebhookUrl(value);
-  await webhookAddresses(new URL(url));
+  const url = await validateWebhookUrl(value);
+  await webhookAddresses(new URL(url).hostname);
   return url;
 }
 export async function sendWebhook(
@@ -142,8 +76,8 @@ export async function sendWebhook(
   payload: string,
   id: string,
 ): Promise<number> {
-  const url = new URL(validateWebhookUrl(urlValue));
-  const addresses = await webhookAddresses(url);
+  const url = new URL(await validateWebhookUrl(urlValue));
+  const addresses = await webhookAddresses(url.hostname);
   const address = addresses[0],
     timestamp = Math.floor(Date.now() / 1000).toString();
   return new Promise((resolve, reject) => {

@@ -23,7 +23,7 @@ PUBLIC_API_URL=https://payments.your-domain.com
 CHECKOUT_ORIGIN=https://gateway.your-domain.com
 ```
 
-Also set a strong hexadecimal `POSTGRES_PASSWORD` (avoids URL-encoding ambiguity), a random owner token, owner password of at least 16 characters, separate runtime database password, and separate webhook encryption key, your provider credentials/API base URL, and the app webhook hostname allowlist. Keep the file mode 600. No `.env` files are copied into container images. Each container receives only its explicit environment allowlist: Next.js has no database credentials, merchant keys, or webhook encryption key. The migration job alone receives admin database credentials; the API uses the restricted `byle_app` role.
+Also set a strong hexadecimal `POSTGRES_PASSWORD` (avoids URL-encoding ambiguity), a random owner token, an owner password of at least 16 characters, a separate runtime database password, a separate webhook encryption key, and your provider credentials and API base URL. Keep the file mode 600. No `.env` files are copied into container images. Each container receives only its explicit environment allowlist. Next.js has no database credentials, merchant keys, or webhook encryption key. The migration job alone receives admin database credentials. The API uses the restricted `byle_app` role.
 
 ```sh
 docker compose -p byle-production -f compose.production.yaml up -d --build
@@ -54,7 +54,7 @@ Prefer VPN/proxy access controls for the owner dashboard as another layer. The p
 | `MMPAY_APP_ID` / `MMPAY_PUBLISHABLE_KEY` / `MMPAY_SECRET_KEY` | Matching merchant credentials                                                     |
 | `MMPAY_API_BASE_URL`                                          | Actual provider-assigned API URL                                                  |
 | `WEBHOOK_ENCRYPTION_KEY`                                      | Separate stable 32+ character secret for AES-256-GCM encryption                   |
-| `WEBHOOK_ALLOWED_HOSTS`                                       | Comma-separated exact HTTPS recipient hostnames                                   |
+| `WEBHOOK_ALLOWED_HOSTS`                                       | Optional comma-separated hostnames managed on the server, read-only in the dashboard |
 | `WORKER_ENABLED`                                              | Defaults on; `false` disables worker only for controlled testing/maintenance      |
 | `API_BIND_ADDRESS` / `PORT`                                   | Default loopback/4000; Compose uses private container interfaces                  |
 
@@ -78,9 +78,13 @@ A callback signature is verified before recording receipt, then an independent s
 
 ## App webhook delivery
 
+Use **API keys → Webhook allowlist → Add hostname** or open **Keys & webhooks** for an app. Enter an exact public hostname such as `hooks.example.com`. Dashboard entries persist in PostgreSQL and take effect without a restart. The list covers every app in the selected environment. Configure Live and Sandbox separately. To change a read-only server entry, update `WEBHOOK_ALLOWED_HOSTS` and restart the API with the new environment.
+
+Removing a hostname blocks subsequent attempts to that host, including queued retries and manual resends. App URLs, signing secrets and queued events remain stored. Review other apps using the same hostname before removing it. To move a receiver, allow the new hostname first, update the app URL and keep the old host and secret available until its queue drains.
+
 Only explicitly allowed HTTPS hostnames on port 443 are accepted. Private, loopback, link-local, multicast, mapped IPv4, and common transition-network addresses are blocked after DNS resolution. All DNS answers must pass; the selected vetted IP is pinned for the TLS request. Certificate verification remains enabled, redirects are not followed, and response bodies are not logged. DNS lookup is bounded to five seconds and the HTTPS request to ten seconds. Secrets are encrypted at rest and shown only when created.
 
-Notifications have stable event IDs and exact serialized bodies; each attempt has a fresh signed timestamp. Receivers must deduplicate and tolerate out-of-order delivery. Non-2xx responses or errors retry ten times with exponential backoff capped at one hour; exhausted deliveries become FAILED. Manual resend queues the same event/destination/secret and resets attempts. Saving a new recipient does not rewrite queued deliveries; keep the old receiver/secret available until its jobs drain. Disabling a URL prevents future notifications but does not erase or cancel existing jobs. Change the allowlist if a compromised destination must be blocked immediately; its queued jobs will fail safely.
+Notifications have stable event IDs and exact serialized bodies. Each attempt has a fresh signed timestamp. Receivers must deduplicate and tolerate out-of-order delivery. Non-2xx responses or errors trigger up to ten attempts with exponential backoff capped at one hour. Exhausted deliveries become FAILED. Manual resend queues the same event, destination and secret and resets attempts. Disabling an app’s URL prevents future notifications while leaving existing jobs queued.
 
 Keep logs private. Never log API keys, Authorization headers, cookies, secrets, signatures, or full provider bodies. Events contain selected status/error metadata only. The latest 200 events are shown per payment; the stored event history is retained. Establish retention appropriate to your usage before large volume growth.
 

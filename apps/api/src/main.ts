@@ -28,6 +28,7 @@ import { provider, providerMode, upstream, providerReference, gatewayReference }
 import { checkout, event, find, reconcile, uuid } from "./payments";
 import { startWorker } from "./worker";
 import { seal, approveWebhookUrl } from "./webhooks";
+import { listWebhookHosts, changeWebhookHost } from "./webhook-hosts";
 import { beginMfa, changeMfa, enableMfa, mfaStatus, verifyOwnerMfa } from "./mfa";
 import { auditLog, recentAudit } from "./audit";
 const owner = (req: Request) => {
@@ -417,6 +418,24 @@ class GatewayController {
     if (!rows[0]) throw new NotFoundException();
     await auditLog("app.key_rotated", { appId: id });
     return { ...rows[0], key };
+  }
+  @Get("admin/webhook-hosts") async webhookHosts(@Req() req: Request) {
+    owner(req);
+    return listWebhookHosts();
+  }
+  @Post("admin/webhook-hosts") async addWebhookHost(
+    @Req() req: Request,
+    @Body() body: { hostname?: unknown },
+  ) {
+    owner(req);
+    return changeWebhookHost("add", body?.hostname);
+  }
+  @Delete("admin/webhook-hosts") async removeWebhookHost(
+    @Req() req: Request,
+    @Body() body: { hostname?: unknown },
+  ) {
+    owner(req);
+    return changeWebhookHost("remove", body?.hostname);
   }
   @Post("admin/apps/:id/webhook") async webhookConfig(
     @Req() req: Request,

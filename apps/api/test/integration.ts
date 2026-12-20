@@ -279,6 +279,52 @@ async function run() {
       ).status,
       400,
     );
+    // public-dns.cjs supplies synthetic DNS answers in the child API.
+    const hostPath = "/admin/webhook-hosts";
+    const hostname = "hooks.example.com";
+    const envHost = { hostname: "payments.example.com", source: "environment" };
+    const changeHost = (method: "POST" | "DELETE", host = hostname, key = owner) =>
+      request(hostPath, key, method, { hostname: host });
+    const saveEndpoint = () =>
+      request(appPath + "/webhook", owner, "POST", { url: `https://${hostname}/byle` });
+    assert.equal((await request(hostPath, a.body.key)).status, 401);
+    assert.equal((await changeHost("POST", hostname, a.body.key)).status, 401);
+    assert.deepEqual((await request(hostPath)).body.hosts, [envHost]);
+    assert.equal((await changeHost("POST", envHost.hostname)).status, 409);
+    assert.equal((await changeHost("DELETE", envHost.hostname)).status, 409);
+    for (const invalid of [
+      "",
+      "*.example.com",
+      "https://hooks.example.com/path",
+      "127.0.0.1",
+      "private.example.com",
+    ]) {
+      assert.equal((await changeHost("POST", invalid)).status, 400);
+    }
+    assert.equal((await saveEndpoint()).status, 400, "unlisted endpoint");
+    const added = await changeHost("POST", hostname.toUpperCase());
+    assert.ok([200, 201].includes(added.status));
+    assert.deepEqual(
+      new Set(added.body.hosts),
+      new Set([envHost, { hostname, source: "dashboard" }]),
+    );
+    assert.deepEqual((await request(hostPath)).body.hosts, added.body.hosts);
+    assert.equal((await changeHost("POST")).status, 409, "case-insensitive duplicate");
+    assert.equal((await changeHost("DELETE", hostname, a.body.key)).status, 401);
+    assert.equal((await saveEndpoint()).status, 201);
+    const removed = await changeHost("DELETE");
+    assert.equal(removed.status, 200);
+    assert.deepEqual(removed.body.hosts, [envHost]);
+    assert.deepEqual((await request(hostPath)).body.hosts, [envHost]);
+    assert.equal((await changeHost("DELETE")).status, 404);
+    assert.equal((await saveEndpoint()).status, 400, "removed host cannot be reused");
+    const hostAudit = (await request("/admin/audit")).body.entries
+      .filter((entry: { action: string }) => entry.action.startsWith("webhook_host."))
+      .map((entry: { action: string; detail: { hostname: string } }) => [entry.action, entry.detail.hostname]);
+    assert.deepEqual(hostAudit, [
+      ["webhook_host.removed", hostname],
+      ["webhook_host.added", hostname],
+    ]);
     const hook = await request(
       `/admin/apps/${a.body.id}/webhook`,
       owner,

@@ -12,6 +12,7 @@ test("the integration prompt uses the matching MCP endpoint and payment API", ()
     assert.ok(prompt.includes(web + "/mcp"));
     assert.ok(prompt.includes("GATEWAY_URL=" + api + "\n"));
     assert.ok(prompt.includes('byle_get_integration_guide with {"topic":"all"}'));
+    assert.ok(prompt.includes("API keys → Webhook allowlist → Add hostname"));
     assert.match(prompt, /without credentials/);
     assert.match(prompt, /synthetic data only/i);
     assert.doesNotMatch(
@@ -26,6 +27,7 @@ test("the standalone guide contains the integration contract without credentials
   assert.ok(prompt.includes("GATEWAY_URL=https://gateway.example.org\n"));
   for (const contract of [
     "API keys → Add application",
+    "API keys → Webhook allowlist → Add hostname",
     "API keys → Keys & webhooks",
     "POST /v1/payments",
     "GET /v1/payments/:id",
