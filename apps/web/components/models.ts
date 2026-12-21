@@ -1,6 +1,7 @@
 export type App = {
   id: string;
   name: string;
+  appRef?: string | null;
   key_prefix: string;
   key_claimable?: boolean;
   webhook_secret_claimable?: boolean;

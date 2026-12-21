@@ -533,11 +533,6 @@
   padding: 18px 23px;
   flex-wrap: wrap;
 }
-.live-history {
-  margin-top: 4px;
-  font-size: 13px;
-  gap: 4px;
-}
 .count {
   font:
     600 12px/1.4 "DM Sans Variable",
@@ -841,14 +836,7 @@ tr:hover .order button {
   .top-actions .badge {
     margin-right: 3px;
   }
-  .top-actions .environment-switch {
-    font-size: 12px;
-  }
-  .top-actions .environment-switch > * {
-    min-height: 30px;
-    padding: 0 8px;
-  }
-  .topbar:has(.environment-switch) .brand > span > span {
+  .topbar .small-brand .brand > span > span {
     display: none;
   }
   .small-brand .brand {
@@ -1057,7 +1045,7 @@ tr:hover .order button {
   .top-actions .badge {
     font-size: 11px;
   }
-  .topbar:has(.environment-switch) .brand > span {
+  .topbar .small-brand .brand > span {
     display: none;
   }
   .filters .filter svg:first-child,

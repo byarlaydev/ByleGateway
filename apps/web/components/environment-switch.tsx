@@ -1,32 +1,34 @@
 import React from "react";
-import { dashboardPath, gateways, type Environment } from "../lib/workspace";
+import { dashboardPath, gateways, type AppScope, type Environment } from "../lib/workspace";
 
+// Each link resolves this app in the destination's own database. The home
+// workspace stays fixed even when the user changes environments repeatedly.
 export function EnvironmentSwitch({
-  current,
-  transactions,
-  keys = false,
+  current, name, scope, transactions = false, fromList = false,
 }: {
   current: Environment;
-  transactions: boolean;
-  keys?: boolean;
+  name: string;
+  scope: AppScope;
+  transactions?: boolean;
+  fromList?: boolean;
 }) {
   return (
-    <nav className="environment-switch" aria-label="Gateway environment">
+    <nav className="environment-switch" aria-label={`Environment for ${name}`}>
       {(["live", "sandbox"] as const).map((mode) => {
         const { label, host } = gateways[mode];
-        return mode === current ? (
-          <span key={mode} aria-current="page" className={mode === "live" ? "green" : "yellow"}>
-            <i />
-            {label}
+        const active = mode === current;
+        const color = mode === "live" ? "green" : "yellow";
+        return active && !fromList ? (
+          <span key={mode} aria-current="page" className={color}>
+            <i />{label}
           </span>
         ) : (
-          <a
-            key={mode}
-            href={`https://${host}${dashboardPath(transactions, keys)}`}
+          <a key={mode} className={active ? color : undefined}
+            href={`https://${host}${dashboardPath(transactions, !transactions, scope)}`}
             referrerPolicy="no-referrer"
-            title={`Open the ${label} dashboard`}
+            title={`View ${name} in ${label}`}
           >
-            {label}
+            {active && <i />}{label}
           </a>
         );
       })}

@@ -1,4 +1,4 @@
-// Workspace switching never carries app keys or payment records.
+// Environment links carry only a view and an opaque application reference.
 export const gateways = {
   live: { label: "Live", host: "live-gateway.byle.me", api: "https://live-payment.byle.me" },
   sandbox: { label: "Sandbox", host: "gateway.byle.me", api: "https://payment.byle.me" },
@@ -12,9 +12,47 @@ export function environmentForHost(host: string | null): Environment | null {
   return null;
 }
 
-// Only carry the public view name through login and environment changes.
-export function dashboardPath(transactions: boolean, keys = false) {
-  return transactions ? "/?view=transactions" : keys ? "/?view=keys" : "/";
+export type AppScope = { ref: string; home: Environment };
+export type DashboardQuery = {
+  view?: string | string[];
+  appRef?: string | string[];
+  home?: string | string[];
+};
+
+export function dashboardPath(transactions: boolean, keys = false, scope?: AppScope) {
+  const view = transactions ? "transactions" : keys ? "keys" : undefined;
+  if (!scope) return view ? "/?view=" + view : "/";
+  if (!view || !validRef(scope.ref) || !validHome(scope.home)) throw new Error("Invalid application link");
+  return "/?view=" + view + "&appRef=" + scope.ref + "&home=" + scope.home;
+}
+
+function validRef(ref: unknown): ref is string {
+  return typeof ref === "string" && /^[a-f0-9]{64}$/.test(ref);
+}
+
+function validHome(home: unknown): home is Environment {
+  return home === "live" || home === "sandbox";
+}
+
+// Rebuild the path from an allowlist at each redirect. A broken app link must
+// never silently become an all-apps report. Reject duplicate scoped parameters.
+export function parseDashboardTarget(query: DashboardQuery | URLSearchParams) {
+  function get(key: keyof DashboardQuery) {
+    if (!(query instanceof URLSearchParams)) return query[key];
+    const values = query.getAll(key);
+    return values.length > 1 ? values : values[0];
+  }
+  const value = get("view");
+  const view = value === "transactions" || value === "keys" ? value : undefined;
+  const ref = get("appRef"), home = get("home");
+  let scope: AppScope | undefined;
+  if (ref !== undefined || home !== undefined) {
+    if (!view || !validRef(ref) || !validHome(home)) return null;
+    scope = { ref, home };
+  }
+  const path = dashboardPath(view === "transactions", view === "keys", scope);
+  const search = path.slice(1);
+  return { view, scope, path, search, suffix: search.replace(/^\?/, "&") };
 }
 
 export const historyDays = "365";

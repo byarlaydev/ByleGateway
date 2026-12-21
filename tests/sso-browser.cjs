@@ -3,7 +3,10 @@
 // OWNER_PASSWORD and SSO_TEST_MFA_SECRET (base32). The Sandbox process also
 // needs a test-only backchannel to the local Live web server. Never use real credentials.
 // Repeat with SSO_START_LIVE=1 and a fresh TOTP window to start and sign out on Live.
+// Seed Example Shop in both DBs, plus Live Only and Sandbox Only in their own DBs.
+// Set SSO_WIDTH=390 or 320 for mobile. SSO_CAPTURE=1 saves synthetic fixture screenshots.
 const assert = require("node:assert/strict");
+const { resolve } = require("node:path");
 const { generateKeyPairSync } = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 const http = require("node:http");
@@ -16,6 +19,11 @@ const live = "live-gateway.byle.me", sandbox = "gateway.byle.me";
 const ports = new Map([[live, 3001], [sandbox, 3000]]);
 const session = "__Host-byle_session";
 const fromLive = process.env.SSO_START_LIVE === "1";
+const width = Number(process.env.SSO_WIDTH || 1320);
+const home = fromLive ? live : sandbox;
+const peer = fromLive ? sandbox : live;
+const mode = host => host === live ? "live" : "sandbox";
+const label = host => host === live ? "Live" : "Sandbox";
 let phase = "fixture setup", passwordPosts = 0;
 
 // Intercept every redirect at the transport layer. Chrome sees two HTTPS origins
@@ -50,7 +58,7 @@ async function localProxy() {
 
 async function verify(browser) {
   const context = await browser.newContext({
-    ignoreHTTPSErrors: true, serviceWorkers: "block", viewport: { width: 1320, height: 900 },
+    ignoreHTTPSErrors: true, serviceWorkers: "block", viewport: { width, height: 900 },
   });
   await context.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -60,20 +68,64 @@ async function verify(browser) {
   page.setDefaultTimeout(12000);
   const button = (name) => page.getByRole("button", { name, exact: true });
   const password = page.locator('input[autocomplete="current-password"]');
-  const environment = page.getByRole("navigation", { name: "Gateway environment" });
-  const dashboard = async (host, title, view) => {
-    phase = (host === live ? "Live " : "Sandbox ") + title;
-    await page.waitForURL("https://" + host + "/?view=" + view);
-    await page.getByRole("heading", { name: title, exact: true }).waitFor();
-    await environment.waitFor();
+  const appName = "Example Shop";
+  const listUrl = "https://" + home + "/?view=keys";
+  const picker = (name = appName) =>
+    page.getByRole("navigation", { name: "Environment for " + name, exact: true });
+  const sections = page.getByRole("navigation", { name: "App sections" });
+  const back = page.getByRole("link", { name: "Back to apps", exact: true });
+  const rows = page.locator(".app-row");
+  const checkLayout = async (picture) => {
+    await page.evaluate(() => document.fonts.ready);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      "Unexpected horizontal scrolling");
+    if (picture && process.env.SSO_CAPTURE === "1")
+      await page.screenshot({ fullPage: true, path: resolve(__dirname, "../../" + picture + "-" + width + ".png") });
+  };
+  const appList = async () => {
+    phase = label(home) + " application list";
+    await page.waitForURL(listUrl);
+    await picker().waitFor();
+    await picker(label(home) + " Only").waitFor();
+    assert.equal(await page.locator(".topbar .environment-switch").count(), 0);
+    assert.equal(await rows.filter({ has: picker() }).count(), 1);
     const state = await page.evaluate(async () => (await fetch("/api/session")).json());
     assert.equal(state.authenticated, true);
   };
-  const switchTo = (name) => environment.getByRole("link", { name, exact: true }).click();
+  const switchTo = (host, name) => picker(name).getByRole("link", { name: label(host), exact: true }).click();
+  let appRef;
+  const appView = async (host, view) => {
+    phase = label(host) + " app " + view;
+    await page.waitForURL(url => url.host === host && url.searchParams.get("view") === view);
+    await page.getByRole("heading", { name: appName, level: 1, exact: true }).waitFor();
+    await picker().waitFor();
+    await sections.waitFor();
+    const params = new URL(page.url()).searchParams;
+    appRef ||= params.get("appRef");
+    assert.match(appRef, /^[a-f0-9]{64}$/);
+    assert.equal(params.get("appRef"), appRef);
+    assert.equal(params.get("home"), mode(home));
+    assert.deepEqual([...params.keys()].sort(), ["appRef", "home", "view"]);
+    assert.equal(await button("Filter application").count(), 0);
+    assert.equal(await page.getByText(/Live Only|Sandbox Only/).count(), 0);
+    if (view === "keys") {
+      assert.equal(await rows.count(), 1);
+      const prefix = host === live ? "bg_11111111" : "bg_22222222";
+      assert.ok((await rows.locator("code").first().innerText()).startsWith(prefix));
+      const url = rows.locator('input[type="url"]');
+      await url.waitFor();
+      assert.equal(await url.inputValue(), "https://" + mode(host) + ".example.com/byle");
+    } else {
+      await button("View " + mode(host) + "-fixture-order").waitFor();
+      assert.equal(await page.locator("tbody tr").count(), 1);
+    }
+    await checkLayout();
+  };
   phase = fromLive ? "Live entry" : "Sandbox entry and Live redirect";
-  await page.goto("https://" + (fromLive ? live : sandbox) + "/?view=keys");
+  await page.goto(listUrl);
   await password.waitFor();
   assert.equal(new URL(page.url()).origin, "https://" + live);
+  assert.equal(await page.locator(".environment-switch").count(), 0);
   phase = "Live password";
   await password.fill(process.env.OWNER_PASSWORD);
   await page.locator('button[type="submit"]').click();
@@ -83,11 +135,15 @@ async function verify(browser) {
   const otp = new TOTP({ secret: Secret.fromBase32(process.env.SSO_TEST_MFA_SECRET) });
   await mfa.fill(otp.generate());
   await page.locator('button[type="submit"]').click();
-  if (fromLive) {
-    await dashboard(live, "API keys", "keys");
-    await switchTo("Sandbox");
-  }
-  await dashboard(sandbox, "API keys", "keys");
+  await appList();
+  await checkLayout("app-key");
+  await switchTo(home);
+  await appView(home, "keys");
+  await back.click();
+  await appList();
+  await switchTo(peer);
+  await appView(peer, "keys");
+  await checkLayout("app-detail");
 
   phase = "separate host-only cookies";
   const all = await context.cookies();
@@ -100,21 +156,37 @@ async function verify(browser) {
     assert.ok(cookie && cookie.secure && cookie.httpOnly && cookie.sameSite === "Strict");
   }
 
-  await switchTo("Live");
-  await dashboard(live, "API keys", "keys");
-  await button("Transactions").click();
-  await dashboard(live, "Transactions", "transactions");
-  await switchTo("Sandbox");
-  await dashboard(sandbox, "Transactions", "transactions");
-  phase = "reload Sandbox";
+  await sections.getByRole("button", { name: "Transactions", exact: true }).click();
+  await appView(peer, "transactions");
+  await switchTo(home);
+  await appView(home, "transactions");
+  phase = "reload scoped transactions";
   await page.reload();
-  await dashboard(sandbox, "Transactions", "transactions");
-  if (fromLive) {
-    await switchTo("Live");
-    await dashboard(live, "Transactions", "transactions");
-  }
+  await appView(home, "transactions");
+  await sections.getByRole("button", { name: "Keys & webhooks", exact: true }).click();
+  await appView(home, "keys");
+  await switchTo(peer);
+  await appView(peer, "keys");
+  await back.click();
+  await appList();
+
+  phase = "missing peer app";
+  const [missing] = await Promise.all([
+    page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.host === peer && url.pathname === "/api/admin/overview" && url.searchParams.has("appRef");
+    }),
+    switchTo(peer, label(home) + " Only"),
+  ]);
+  assert.equal(missing.status(), 404);
+  assert.equal((await missing.json()).scopeError, "missing");
+  await back.waitFor();
+  assert.equal(await page.locator(".app-row, tbody tr").count(), 0);
+  await back.click();
+  await appList();
   assert.equal(passwordPosts, 2); // One password check and one second factor.
   phase = "global sign-out";
+  if (await button("Open navigation").isVisible()) await button("Open navigation").click();
   await button("Sign out").click();
   await password.waitFor();
   assert.equal(new URL(page.url()).host, live);
@@ -125,7 +197,7 @@ async function verify(browser) {
     assert.equal(res.status(), 200);
     assert.equal((await res.json()).authenticated, false);
   }
-  console.log("PASS one Live login and MFA, Sandbox keys, both switches, transaction history, reload, host-only cookies, global logout and replay rejection");
+  console.log("PASS", label(home), width, "one login and MFA, app keys and webhooks, scoped transactions, reload, missing peer, host-only cookies, shared logout and replay rejection");
 }
 
 async function main() {

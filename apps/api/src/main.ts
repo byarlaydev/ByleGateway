@@ -205,6 +205,13 @@ class GatewayController {
     owner(req);
     return { entries: await recentAudit(100) };
   }
+  // Internal lookup for the dashboard. Resolve the local ID before querying
+  // any transactions. This endpoint is never exposed by the browser proxy.
+  @Get("admin/app-directory") async appDirectory(@Req() req: Request) {
+    owner(req);
+    const { rows } = await db.query("SELECT id,name FROM apps WHERE deleted_at IS NULL");
+    return { mode: providerMode(), apps: rows };
+  }
   @Get("admin/overview") async overview(
     @Req() req: Request,
     @Query() query: Record<string, string>,

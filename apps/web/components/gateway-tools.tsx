@@ -19,7 +19,7 @@ async function request(path: string, method = "GET", body?: unknown) {
       data.message,
     )
   )
-    window.location.replace("/login");
+    window.location.reload();
   if (!res.ok) throw new Error(data.message || "Request failed");
   return data;
 }
@@ -31,7 +31,7 @@ export function AppTools({
   onError,
 }: {
   app: App;
-  onAllowlist: (hostname: string) => void;
+  onAllowlist?: (hostname: string) => void;
   onChange: () => Promise<void>;
   onSecret: (secret: string) => void;
   onError: (message: string) => void;
@@ -72,7 +72,7 @@ export function AppTools({
     }
   }
   return (
-    <Disclosure as="div" className="app-tools">
+    <Disclosure as="div" className="app-tools" defaultOpen={!onAllowlist}>
       <DisclosureButton>
         Keys &amp; webhooks <CaretDown />
       </DisclosureButton>
@@ -100,7 +100,7 @@ export function AppTools({
             Clear the URL to disable future notifications. Queued deliveries keep their original
             destination and secret.
           </p>
-          <button
+          {onAllowlist && <button
             type="button"
             className="text-link"
             disabled={busy}
@@ -110,7 +110,7 @@ export function AppTools({
             }}
           >
             <ShieldCheck /> Manage webhook allowlist
-          </button>
+          </button>}
           {saveError && (
             <p role="alert" className="form-error">
               {saveError}

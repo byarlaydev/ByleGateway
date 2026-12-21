@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { credentialVersion, sessionCookie } from "../../../lib/auth";
 import { askLive, isHex, isSandboxService, liveOrigin, privateCookie, sandboxOrigin, ssoWorkspace } from "../../../lib/sso";
-import { dashboardPath, environmentForHost } from "../../../lib/workspace";
+import { environmentForHost, parseDashboardTarget } from "../../../lib/workspace";
 
 export const runtime = "nodejs";
 const flowCookie = "__Host-byle_flow";
@@ -35,9 +35,9 @@ export async function GET(req: NextRequest, ctx: Context) {
     return deny();
   const { action } = await ctx.params;
   const params = req.nextUrl.searchParams;
-  const view = params.get("view");
-  const path = dashboardPath(view === "transactions", view === "keys");
-  const suffix = path === "/" ? "" : "&view=" + view;
+  const target = parseDashboardTarget(params);
+  if (!target) return deny(400);
+  const { path, suffix } = target;
   const failed = () => go((workspace === "live" ? liveOrigin : sandboxOrigin) + "/sign-in-error");
   try {
     if (workspace === "sandbox" && action === "start") {

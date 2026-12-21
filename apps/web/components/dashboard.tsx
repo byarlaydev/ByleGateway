@@ -51,6 +51,7 @@ import {
   environmentForHost,
   gateways,
   historyDays,
+  type AppScope,
 } from "../lib/workspace";
 import PaymentQr from "./payment-qr";
 import { Summary, money, type Report } from "./report";
@@ -84,6 +85,9 @@ const statuses = [
   value,
   label: value === "SUCCESS" ? "Successful" : value[0] + value.slice(1).toLowerCase(),
 }));
+function transactionCount(app: App) {
+  return Number(app.payment_count) === 1 ? "1 transaction" : money(app.payment_count || 0) + " transactions";
+}
 const when = (date: string) =>
   new Date(date).toLocaleString("en-GB", {
     day: "2-digit",
@@ -99,9 +103,11 @@ async function api(path: string, method = "GET", body?: unknown) {
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(15000),
   });
-  if (response.status === 401) window.location.replace("/login");
+  if (response.status === 401) window.location.reload();
   const data = await response.json();
-  if (!response.ok) throw new Error(data.message || "Request failed");
+  if (!response.ok) throw Object.assign(new Error(data.message || "Request failed"), {
+    scopeError: data.scopeError,
+  });
   return data;
 }
 
@@ -109,10 +115,12 @@ type Secret = { key: string; app: string; mcpExpiresAt?: string };
 export default function Dashboard({
   now,
   initialPage,
+  initialScope: scope,
   delegated,
 }: {
   now: number;
   delegated: boolean;
+  initialScope?: AppScope;
   initialPage: "Overview" | "Transactions" | "API keys";
 }) {
   const [page, setPage] = useState<string>(initialPage);
@@ -148,7 +156,7 @@ export default function Dashboard({
   const reporting = overview || page === "Transactions" || page === "Needs attention";
   const reportQuery = new URLSearchParams({
     days: range,
-    app: appFilter,
+    ...(scope ? { appRef: scope.ref } : { app: appFilter }),
     search,
     status: status === "All statuses" ? "" : status,
     attention: String(page === "Needs attention"),
@@ -167,7 +175,10 @@ export default function Dashboard({
       setReportError("");
       setDetail((old) => (old ? data.payments.find((p) => p.id === old.id) || old : null));
     } catch (e) {
-      if (id === loadId.current) setReportError((e as Error).message);
+      if (id === loadId.current) {
+        setReportError((e as Error).message);
+        if ((e as { scopeError?: string }).scopeError) setReport(null);
+      }
     } finally {
       if (id === loadId.current) setRefreshing(false);
     }
@@ -225,7 +236,7 @@ export default function Dashboard({
   }, [secret, saved]);
 
   function navigate(label: string, filters?: { app?: string; days?: string; status?: string }) {
-    const path = dashboardPath(label === "Transactions", label === "API keys");
+    const path = dashboardPath(label === "Transactions", label === "API keys", scope);
     if (window.location.pathname + window.location.search !== path)
       window.history.replaceState(null, "", path);
     setPage(label);
@@ -303,6 +314,10 @@ export default function Dashboard({
       await api("admin/apps/" + deleting.id, "DELETE", { name: confirmation });
       setDeleting(null);
       setConfirmation("");
+      if (scope) {
+        window.location.replace(backToApps);
+        return;
+      }
       setReport((old) => old && { ...old, apps: old.apps.filter((app) => app.id !== deleting.id) });
       setToast("Application deleted. Transaction history kept.");
       await load();
@@ -348,19 +363,24 @@ const response = await fetch(
 );
 if (!response.ok) throw new Error('Payment request failed');
 const payment = await response.json();`;
+  const backToApps = scope ? "https://" + gateways[scope.home].host + dashboardPath(false, true) : "";
   if (!report)
     return (
       <main className="centered">
         <section className="state-card panel">
           <Brand />
           {!reportError && <span className="spinner" />}
-          <h1>{reportError ? "Workspace unavailable" : "Loading payments…"}</h1>
+          <h1>{scope ? (reportError ? "App unavailable" : "Opening app…") :
+            (reportError ? "Workspace unavailable" : "Loading payments…")}</h1>
           {reportError && (
             <>
               <p className="form-error" role="alert">
                 {reportError}
               </p>
-              <button className="primary" onClick={load} disabled={refreshing}>
+              {scope && <a className="primary" href={backToApps} referrerPolicy="no-referrer">
+                <CaretLeft /> Back to apps
+              </a>}
+              <button className={scope ? "text-link" : "primary"} onClick={load} disabled={refreshing}>
                 Retry
               </button>
             </>
@@ -432,7 +452,8 @@ const payment = await response.json();`;
   );
 
   return (
-    <div className="workspace">
+    <div className={scope ? "workspace app-workspace" : "workspace"}>
+      {!scope && <>
       <aside className="sidebar">{sidebar}</aside>
       <Dialog open={drawer} onClose={openDrawer} className="dialog">
         <DialogBackdrop className="veil" />
@@ -441,7 +462,21 @@ const payment = await response.json();`;
           {sidebar}
         </DialogPanel>
       </Dialog>
+      </>}
       <div className="main">
+        {scope ? (
+          <header className="app-header">
+            <div>
+              <a href={backToApps} referrerPolicy="no-referrer" className="text-link">
+                <CaretLeft /> Back to apps
+              </a>
+              <Brand />
+              <button className="text-link" disabled={busy} onClick={logout}>
+                <SignOut /> Sign out
+              </button>
+            </div>
+          </header>
+        ) : (
         <header className="topbar">
           <button
             className="icon-button menu-trigger"
@@ -460,14 +495,9 @@ const payment = await response.json();`;
             <Brand />
           </div>
           <div className="top-actions">
-            {environment && environment === mode ? (
-              <EnvironmentSwitch current={environment} transactions={page === "Transactions"} keys={keys} />
-            ) : (
-              <span className={"badge " + (mode === "live" ? "green" : "yellow")}>
-                <i />
-                {modeLabel}
-              </span>
-            )}
+            <span className={"badge " + (mode === "live" ? "green" : "yellow")}>
+              <i />{modeLabel}
+            </span>
             <button
               title="Integration guide"
               className="icon-button"
@@ -489,10 +519,33 @@ const payment = await response.json();`;
             </Button>
           </div>
         </header>
+        )}
         <main className="content">
-          <div className="page-heading">
+          {scope && (
+            <section className="app-focus">
+              <div className="app-identity">
+                <span className="app-icon" aria-hidden="true">{apps[0].name[0]}</span>
+                <div>
+                  <h1>{apps[0].name}</h1>
+                  <span className="app-origin">{apiOrigin}</span>
+                </div>
+                {environment && environment === mode && (
+                  <EnvironmentSwitch current={environment} name={apps[0].name} scope={scope} transactions={!keys} />
+                )}
+              </div>
+              <nav className="app-sections" aria-label="App sections">
+                <button aria-current={keys ? "page" : undefined} onClick={() => navigate("API keys")}>
+                  <Key /> Keys &amp; webhooks
+                </button>
+                <button aria-current={!keys ? "page" : undefined} onClick={() => navigate("Transactions")}>
+                  <ArrowsLeftRight /> Transactions
+                </button>
+              </nav>
+            </section>
+          )}
+          {(!scope || !keys) && <div className="page-heading">
             <div>
-              <h1>{page}</h1>
+              {!scope && <h1>{page}</h1>}
               {reporting && (
                 <div className="fresh">
                   <span>
@@ -523,7 +576,7 @@ const payment = await response.json();`;
             )}
             {reporting && (
               <div className="filters">
-                <Filter
+                {!scope && <Filter
                   label="Filter application"
                   icon={Stack}
                   value={appFilter}
@@ -535,7 +588,7 @@ const payment = await response.json();`;
                     { value: "all", label: "All applications" },
                     ...apps.map((a) => ({ value: a.id, label: a.name })),
                   ]}
-                />
+                />}
                 <Filter
                   label="Date range"
                   icon={CalendarBlank}
@@ -548,7 +601,7 @@ const payment = await response.json();`;
                 />
               </div>
             )}
-          </div>
+          </div>}
           {reportError && (
             <div className="form-error" role="alert">
               Couldn’t update the report. Showing the last results.{" "}
@@ -596,15 +649,7 @@ const payment = await response.json();`;
                       {overview ? "Recent transactions" : "Payments"}{" "}
                       <span className="count">{money(total)}</span>
                     </h2>
-                    {environment === "sandbox" && mode === "sandbox" && (
-                      <a
-                        className="text-link live-history"
-                        href={`https://${gateways.live.host}${dashboardPath(true)}`}
-                        referrerPolicy="no-referrer"
-                      >
-                        View live transactions <ArrowUpRight />
-                      </a>
-                    )}
+
                   </div>
                   <div className="table-tools">
                     <label className="search">
@@ -748,7 +793,7 @@ const payment = await response.json();`;
                       : "0 transactions"}
                   </span>
                   {overview ? (
-                    <button className="text-link" onClick={() => navigate("Transactions")}>
+                    <button className="text-link" onClick={() => navigate("Transactions", { app: appFilter })}>
                       View all transactions <ArrowRight />
                     </button>
                   ) : (
@@ -802,7 +847,7 @@ const payment = await response.json();`;
                         <span className="app-icon">{a.name[0]}</span>
                         <span>
                           {a.name}
-                          <small>{money(a.payment_count || 0)} total transactions</small>
+                          <small>{transactionCount(a)}</small>
                         </span>
                         <CaretRight />
                       </button>
@@ -820,18 +865,19 @@ const payment = await response.json();`;
           )}
           {page === "API keys" && (
             <section className="panel management">
-              <div className="card-heading">
+              {!scope && <div className="card-heading">
                 <div>
                   <h2>
                     Connected apps <span className="count">{apps.length}</span>
                   </h2>
                   <p>
-                    Select an app to view its transactions. Keys are shown once. Rotating or
-                    revoking a key ends its access immediately.
+                    {apps.some(a => a.appRef)
+                      ? "Choose Live or Sandbox on an app to view its keys, webhook and transactions. Payments keep their current routing."
+                      : "Select an app to view its transactions. Keys are shown once."}
                   </p>
                 </div>
                 <ShieldCheck />
-              </div>
+              </div>}
               {apps.length === 0 && (
                 <div className="empty">
                   <Stack />
@@ -844,15 +890,22 @@ const payment = await response.json();`;
               {apps.map((a) => (
                 <section key={a.id} className="app-row">
                   <div className="app-main">
-                    <span className="app-icon">{a.name[0]}</span>
+                    {!scope && <span className="app-icon" aria-hidden="true">{a.name[0]}</span>}
                     <div className="app-title">
-                      <button onClick={() => navigate("Transactions", { app: a.id })}>
-                        {a.name}
-                        <ArrowUpRight />
-                      </button>
+                      {scope ? <h2>API key</h2> : (
+                        <button onClick={() => a.appRef && environment && environment === mode
+                          ? window.location.assign(dashboardPath(true, false, { ref: a.appRef, home: environment }))
+                          : navigate("Transactions", { app: a.id })}>
+                          {a.name}
+                          <ArrowUpRight />
+                        </button>
+                      )}
                       <code>{a.key_prefix}••••••••</code>
                     </div>
                     <Status status={a.active ? "ACTIVE" : "REVOKED"} />
+                    {!scope && a.appRef && environment && environment === mode && (
+                      <EnvironmentSwitch fromList name={a.name} current={environment} scope={{ ref: a.appRef, home: environment }} />
+                    )}
                     <div className="app-actions">
                       {a.active && a.key_claimable && (
                         <button className="primary" disabled={busy} onClick={() => claimSecret(a, "key")}>
@@ -892,12 +945,13 @@ const payment = await response.json();`;
                     </div>
                   </div>
                   <div className="app-meta">
-                    <span>{money(a.payment_count || 0)} total transactions</span>
+                    <span>{transactionCount(a)}</span>
                     <span>Created {when(a.created_at)}</span>
+                    {a.appRef === null && <span>Use a unique app name to match environments.</span>}
                   </div>
                   <AppTools
                     app={a}
-                    onAllowlist={setAllowlistFor}
+                    onAllowlist={scope ? undefined : setAllowlistFor}
                     onChange={load}
                     onSecret={(key) => showSecret(a.name, key)}
                     onError={setError}
@@ -1045,7 +1099,6 @@ const payment = await response.json();`;
             <section className="panel mfa-settings">
               <h2>Two-factor authentication</h2>
               <p>Live and Sandbox share one sign-in. Manage your authenticator and recovery codes in Live settings.</p>
-              <a className="text-link" href="https://live-gateway.byle.me/">Open Live</a>
             </section>
           ) : <MfaSettings />)}
           {page === "Settings" && <AuditLog />}
@@ -1107,7 +1160,7 @@ const payment = await response.json();`;
                 <>
                   <p>
                     Save the {secret.key.startsWith("whsec_") ? "webhook signing secret" : "API key"}{" "}
-                    for <strong>{secret.app}</strong>. You won’t be able to view it again.
+                    for <strong>{secret.app}</strong> in {modeLabel}. You won’t be able to view it again.
                   </p>
                   <code className="secret">{secret.key}</code>
                   <div className="action-row">
@@ -1227,7 +1280,7 @@ const payment = await response.json();`;
           ) : revoking ? (
             <>
               <p>
-                <strong>{revoking.name}</strong> will lose API access immediately. Existing payment
+                <strong>{revoking.name}</strong> will lose {modeLabel} API access immediately. Existing payment
                 history will be kept.
               </p>
               <div className="action-row">

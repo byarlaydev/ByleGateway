@@ -359,7 +359,7 @@ progress::-moz-progress-bar {
     padding: 36px 14px 16px;
   }
   .login-symbol,
-  .login-heading:not(:has(.environment-switch)) {
+  .login-heading {
     display: none;
   }
   .login-heading {

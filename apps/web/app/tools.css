@@ -607,3 +607,175 @@ pre {
   font-size: 12px;
   margin-top: 3px;
 }
+
+/* A focused application stays on the environment that owns its keys. */
+.app-workspace .main {
+  margin-left: 0;
+}
+.app-workspace .content,
+.app-header > div {
+  max-width: 1160px;
+  margin: auto;
+}
+.app-header {
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+.app-header > div {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  min-height: 72px;
+  padding-inline: var(--pad);
+}
+.app-header .text-link {
+  justify-self: start;
+  min-height: 40px;
+}
+.app-header button.text-link {
+  color: var(--muted);
+  justify-self: end;
+}
+.app-header .text-link svg,
+.app-sections svg {
+  width: 17px;
+  height: 17px;
+}
+.app-identity,
+.app-sections,
+.app-sections button {
+  display: flex;
+  align-items: center;
+}
+.app-identity {
+  gap: 14px;
+  padding-block: 4px 22px;
+}
+.app-identity .app-icon {
+  width: 54px;
+  height: 54px;
+  font-size: 23px;
+  border: 1px solid #d8e1ff;
+  border-radius: 16px;
+}
+.app-origin {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  font: 13px/1.5 ui-monospace, monospace;
+}
+.app-identity .environment-switch {
+  margin-left: auto;
+}
+.app-sections {
+  gap: 24px;
+  border-bottom: 1px solid var(--line);
+}
+.app-sections button {
+  gap: 7px;
+  font-weight: 650;
+  min-height: 46px;
+  color: var(--muted);
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+}
+.app-sections button[aria-current],
+.app-sections button:hover {
+  color: var(--blue);
+}
+.app-sections button[aria-current] {
+  border-color: var(--blue);
+}
+.app-workspace .app-row {
+  padding-top: 0;
+  border: 0;
+}
+.app-workspace .app-tools,
+.app-workspace .app-meta {
+  margin-left: 0;
+}
+.app-workspace .app-title code {
+  display: inline-block;
+  margin-top: 6px;
+}
+.app-workspace .app-tools {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 18px;
+}
+.app-workspace .app-tools > div {
+  padding: 10px 0 0;
+  background: var(--paper);
+}
+.app-workspace .app-tools form {
+  max-width: 680px;
+}
+.app-workspace .app-tools form input {
+  background: var(--bg);
+}
+.app-workspace .page-heading .fresh {
+  margin-top: 0;
+}
+@media (max-width: 700px) {
+  .app-header > div {
+    min-height: 60px;
+  }
+  .app-header .brand > span {
+    display: none;
+  }
+  .app-header .text-link {
+    gap: 4px;
+    font-size: 13px;
+  }
+  .app-identity {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-bottom: 12px;
+  }
+  .app-identity > div {
+    flex: 1 0 calc(100% - 60px);
+    min-width: 0;
+  }
+  .app-identity .app-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    font-size: 19px;
+  }
+  .app-origin {
+    font-size: 11px;
+  }
+  .app-identity .environment-switch {
+    margin: 6px 0 0;
+    width: 100%;
+  }
+  .app-identity .environment-switch > * {
+    flex: 1;
+  }
+  .environment-switch > * {
+    min-height: 38px;
+  }
+  .app-sections {
+    gap: 12px;
+    justify-content: space-around;
+  }
+  .app-sections button {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .app-workspace .app-title {
+    width: auto;
+  }
+}
+@media (max-width: 370px) {
+  .app-sections svg {
+    display: none;
+  }
+  .app-main .environment-switch {
+    font-size: 12px;
+  }
+  .app-main .environment-switch > * {
+    padding-inline: 8px;
+  }
+}

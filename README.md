@@ -38,7 +38,7 @@ For existing installations, back up the database, apply `db:migrate`, and restar
 
 ## Find transaction history
 
-[Live transactions](https://live-gateway.byle.me/?view=transactions) and [sandbox transactions](https://gateway.byle.me/?view=transactions) keep separate data and share one owner sign-in on the paired Byle deployment. Use your Live password and authenticator, then switch between **Live** and **Sandbox** in the header. Signing out of either workspace ends both sessions in that browser. See [workspace sign-in](docs/OPERATIONS.md#two-dashboards-one-sign-in). Overview defaults to 30 days. Transactions opens the last 365 days and lets you filter by app, status and order. **API keys** lists connected apps, their lifetime transaction counts and their webhook controls.
+[Live transactions](https://live-gateway.byle.me/?view=transactions) and [sandbox transactions](https://gateway.byle.me/?view=transactions) keep separate data and share one owner sign-in on the paired Byle deployment. Use your Live password and authenticator. Open **API keys** and select **Live** or **Sandbox** on an app. This opens that app’s keys, webhook and transaction history. Changing the view leaves payment routing unchanged. Signing out of either workspace ends both sessions in that browser. See [workspace sign-in](docs/OPERATIONS.md#two-dashboards-one-sign-in). Overview defaults to 30 days. Transactions opens the last 365 days and lets you filter by app, status and order. **API keys** lists connected apps, their lifetime transaction counts and their webhook controls.
 
 ## Remove an application
 

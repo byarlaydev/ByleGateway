@@ -84,6 +84,12 @@ The browser receives separate Secure, HttpOnly, host-only cookies. Sandbox sends
 
 If Live is unavailable, Sandbox cannot sign in or validate dashboard sessions. Restore Live connectivity and verify the web service settings. If MFA is disabled, enable it again in Live before opening Sandbox. Each workspace retains its own payments, webhook destinations, API keys, MCP access, provider settings and audit history.
 
+### Viewing an app across environments
+
+In **API keys**, use the Live or Sandbox control beside an application. **Back to apps** returns to the list you started from. The dashboard matches active or revoked, undeleted apps by a unique name after trimming whitespace and ignoring case. A missing or duplicate name cannot select an app in the other workspace. No application is created, renamed, linked permanently or changed by viewing it.
+
+Each signed-in dashboard resolves the opaque app reference to its own database ID. Webhook changes, key actions, transaction filters and CSV exports use that environment. API keys and webhook secrets stay on the dashboard that issued them. The existing one-time reveal rules still apply. Keep the same SSO secret on both web services. Rotating it invalidates saved app links. Webhook host allowlists and MCP token permissions remain workspace-wide.
+
 ## Worker and payment recovery
 
 The API runs one worker tick every ten seconds, claiming at most five due reconciliation jobs and five outgoing deliveries using PostgreSQL row locks with `SKIP LOCKED`. Leases make jobs recoverable after a restart; outbound completion updates are fenced by a unique claim ID. Worker ticks do not overlap in one process. Restart-safe state lives in PostgreSQL, not memory. Monitor worker heartbeat using the owner setup checklist.

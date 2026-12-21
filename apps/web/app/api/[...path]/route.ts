@@ -7,7 +7,9 @@ import {
   sessionCookie,
   sessionRequest,
 } from "../../../lib/auth";
-import { privateCookie, ssoWorkspace } from "../../../lib/sso";
+import { isHex, privateCookie, ssoWorkspace } from "../../../lib/sso";
+import { environmentForHost } from "../../../lib/workspace";
+import { AppScopeError, resolveApp, scopedQuery, withAppRefs } from "../../../lib/app-scope";
 export const runtime = "nodejs";
 const limiter = new LoginLimiter();
 function sameOrigin(req: NextRequest) {
@@ -135,14 +137,38 @@ async function handler(
       /^admin\/deliveries\/[a-f0-9-]+\/resend$/.test(route)
     ))
       return json({ message: "Not found" }, 404);
+    const origin = process.env.API_ORIGIN || "http://127.0.0.1:4000";
+    const headers = {
+      Authorization: `Bearer ${process.env.OWNER_TOKEN}`,
+      "Content-Type": "application/json",
+    };
+    const paired = ssoWorkspace();
+    const host = environmentForHost(req.headers.get("host"));
+    const overview = route === "admin/overview";
+    const query = req.nextUrl.searchParams;
+    const ref = query.get("appRef");
+    let search = req.nextUrl.search;
+    let appId: string | undefined;
+    if (ref !== null) {
+      if (!isHex(ref) || query.getAll("appRef").length !== 1 ||
+          req.method !== "GET" || (!overview && route !== "admin/payments/export"))
+        throw new AppScopeError("invalid", 400);
+      if (!paired || paired !== host) throw new AppScopeError("invalid", 403);
+      const result = await fetch(origin + "/admin/app-directory", {
+        method: "GET", headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
+      });
+      if (!result.ok) throw new Error("App directory unavailable");
+      const directory = await result.json();
+      if (directory.mode !== paired) throw new AppScopeError("invalid", 403);
+      appId = resolveApp(directory.apps, ref).id;
+      search = scopedQuery(query, appId);
+    }
     const response = await fetch(
-      `${process.env.API_ORIGIN || "http://127.0.0.1:4000"}/${route}${req.nextUrl.search}`,
+      `${origin}/${route}${search}`,
       {
         method: req.method,
-        headers: {
-          Authorization: `Bearer ${process.env.OWNER_TOKEN}`,
-          "Content-Type": "application/json",
-        },
+        headers,
+        redirect: "error",
         body: req.method === "POST" || deletingApp || (webhookHosts && req.method === "DELETE")
           ? await req.text()
           : undefined,
@@ -150,6 +176,20 @@ async function handler(
         signal: AbortSignal.timeout(20000),
       },
     );
+    if (overview && response.ok && paired && paired === host) {
+      const report = await response.json();
+      if (ref !== null) {
+        if (report.mode !== paired) throw new AppScopeError("invalid", 403);
+        // Re-check the mapping after the query in case an app was removed,
+        // replaced or duplicated while the report was loading.
+        const app = resolveApp(report.apps, ref);
+        if (app.id !== appId || !report.payments.every((p: { app_id: string }) => p.app_id === appId))
+          throw new AppScopeError("invalid", 403);
+        return json({ ...report, apps: [{ ...app, appRef: ref }] });
+      }
+      if (report.mode === paired) report.apps = withAppRefs(report.apps);
+      return json(report);
+    }
     return new NextResponse(response.body, {
       status: response.status,
       headers: {
@@ -160,7 +200,9 @@ async function handler(
         "Cache-Control": "no-store",
       },
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof AppScopeError)
+      return json({ message: error.message, scopeError: error.scopeError }, error.status);
     return json(
       {
         message:

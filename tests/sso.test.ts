@@ -5,6 +5,7 @@ import { NextRequest } from "next/server";
 import { GET, POST } from "../apps/web/app/sso/[action]/route";
 import { POST as proxy } from "../apps/web/app/api/[...path]/route";
 import { liveOrigin, sandboxOrigin } from "../apps/web/lib/sso";
+import { dashboardPath, parseDashboardTarget } from "../apps/web/lib/workspace";
 
 const secret = "4".repeat(64);
 const auth = { authorization: "Bearer " + secret };
@@ -58,6 +59,58 @@ test("browser handoff binds a private verifier and drops external redirects and 
   assert.equal(result.headers.get("location"), sandboxOrigin + "/");
   assert.equal(result.cookies.get("__Host-byle_session")!.maxAge, 134);
   assert.equal(submit.mock.callCount(), 1);
+});
+
+test("only a complete, unambiguous application scope can travel through a dashboard link", async () => {
+  workspace("sandbox");
+  const ref = "e".repeat(64);
+  const scope = { home: "live" as const, ref };
+  assert.equal(dashboardPath(false, true, scope), "/?view=keys&appRef=" + ref + "&home=live");
+  assert.equal(dashboardPath(true, false, scope), "/?view=transactions&appRef=" + ref + "&home=live");
+  assert.throws(() => dashboardPath(false, false, scope));
+  assert.equal(parseDashboardTarget({ view: "keys", appRef: [ref, ref], home: "live" }), null);
+  assert.equal(parseDashboardTarget({ view: "keys", appRef: ref, home: "sandbox" })?.scope?.ref, ref);
+  const valid = "view=keys&appRef=" + ref + "&home=live";
+  for (const query of [
+    "view=keys&home=live", "view=keys&appRef=" + ref, "appRef=" + ref + "&home=sandbox",
+    "view=keys&home=live&appRef=", "view=transactions&appRef=invalid&home=live",
+    valid + "&appRef=" + ref, valid + "&home=live", valid + "&view=transactions",
+    valid.replace("keys", "overview"), valid.replace("live", "https://example.org"),
+    valid.replace(ref, ref.toUpperCase()), valid.replace(ref, ref + "0"),
+  ]) {
+    assert.equal(parseDashboardTarget(new URLSearchParams(query)), null);
+    const response = await GET(request(sandboxOrigin + "/sso/start?" + query), ctx("start"));
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("location"), null);
+  }
+});
+
+test("an app link survives SSO and the Live login prompt while unrelated query parameters do not", async (t) => {
+  const ref = "d".repeat(64), code = "c".repeat(64), parent = "1".repeat(64);
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url === liveOrigin + "/sso/session") return Response.json({ token: "2".repeat(64), maxAge: 120 });
+    assert.equal(new URL(url).pathname, "/admin/sessions/sandbox/issue");
+    return Response.json({ code });
+  });
+  for (const view of ["keys", "transactions"]) {
+    workspace("sandbox");
+    const query = "view=" + view + "&appRef=" + ref + "&home=live";
+    const filtered = "&app=other&return=https://example.org&search=private";
+    const start = await GET(request(sandboxOrigin + "/sso/start?" + query + filtered), ctx("start"));
+    const verifier = start.cookies.get("__Host-byle_flow")!.value;
+    const challenge = createHash("sha256").update(verifier).digest("hex");
+    const authorize = liveOrigin + "/sso/authorize?challenge=" + challenge + "&" + query;
+    assert.equal(start.headers.get("location"), authorize);
+    workspace("live");
+    const login = await GET(request(authorize + filtered), ctx("authorize"));
+    assert.equal(login.headers.get("location"), liveOrigin + "/login?challenge=" + challenge + "&" + query);
+    const granted = await GET(request(authorize + filtered, { cookie: "__Host-byle_session=" + parent }), ctx("authorize"));
+    const complete = sandboxOrigin + "/sso/complete?code=" + code + "&" + query;
+    assert.equal(granted.headers.get("location"), complete);
+    workspace("sandbox");
+    const result = await GET(request(complete + filtered, { cookie: "__Host-byle_flow=" + verifier }), ctx("complete"));
+    assert.equal(result.headers.get("location"), sandboxOrigin + "/?" + query);
+  }
 });
 
 test("the Live backchannel requires the service credential and never issues grants to peers", async (t) => {
