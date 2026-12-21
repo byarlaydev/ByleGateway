@@ -46,10 +46,11 @@ The Next.js checkout is `/checkout/:token`, polling through `/api/checkout/:toke
 | POST   | `/admin/apps/:id/rotate-key`   | Immediately invalidate old key, activate replacement on same app; return one-time key                     |
 | DELETE | `/admin/apps/:id`              | Owner only. Send `{ "name": "Byle Store" }` with the exact app name. Returns `{ "deleted": true }`. |
 | DELETE | `/admin/apps/:id/key`          | Revoke app key without deleting history                                                                   |
-| GET    | `/admin/mcp-tokens`            | List active app creation token prefixes, IDs and timestamps |
-| POST   | `/admin/mcp-tokens`            | Issue one 30-day creation token, returned once |
+| GET    | `/admin/mcp-tokens`            | List active token prefixes, IDs, timestamps and the `webhooks` permission |
+| POST   | `/admin/mcp-tokens`            | Issue a 30-day token and return its value once. Send `{}` for app creation only or `{"webhooks":true}` to include webhook setup |
 | DELETE | `/admin/mcp-tokens/:id`        | Revoke access for this token |
 | POST   | `/admin/apps/:id/claim-key`    | Collect an MCP-generated key once, within one hour. Returns 409 if unavailable |
+| POST   | `/admin/apps/:id/claim-webhook-secret` | Send `{}` to collect the MCP-generated signing secret once within one hour. Returns `{"secret":"whsec_..."}` or 409 if unavailable |
 | GET    | `/admin/webhook-hosts`         | List allowed webhook hostnames and their sources in this environment                                     |
 | POST   | `/admin/webhook-hosts`         | Add a public hostname with `{ "hostname": "hooks.example.com" }`                                           |
 | DELETE | `/admin/webhook-hosts`         | Remove a dashboard entry with the same JSON body                                                          |
@@ -58,7 +59,9 @@ The Next.js checkout is `/checkout/:token`, polling through `/api/checkout/:toke
 | GET    | `/admin/payments/:id/events`   | Latest 200 timeline events and all delivery summaries                                                     |
 | POST   | `/admin/deliveries/:id/resend` | Requeue original event with original destination/secret; 409 while leased                                 |
 
-The dashboard proxy exposes the token and claim routes to signed-in owners. The private [MCP app creation endpoint](INTEGRATION.md#create-apps-with-mcp) accepts only a dedicated bearer credential. Its server-to-server calls to `/admin/mcp/access` and `/admin/mcp/applications` require additional internal authorization and are excluded from the browser proxy.
+The dashboard proxy exposes the token and claim routes to signed-in owners. In `/admin/overview`, the app fields `key_claimable` and `webhook_secret_claimable` indicate which secrets the owner can still reveal.
+
+The private [MCP endpoint](INTEGRATION.md#create-apps-with-mcp) at `/mcp/apps` requires a dedicated bearer token. With the optional `webhooks` permission, `byle_add_webhook_host` adds an exact hostname to the environment’s allowlist and `byle_configure_webhook` sets the first URL for an active app created by that token. See [MCP webhook setup](INTEGRATION.md#set-up-a-webhook-with-mcp) for arguments and retry behavior. The internal routes `/admin/mcp/access`, `/admin/mcp/applications`, `/admin/mcp/webhook-hosts` and `/admin/mcp/webhooks` require additional server authorization. The browser proxy excludes them.
 
 All three `/admin/webhook-hosts` methods return the current list, for example `{"hosts":[{"hostname":"hooks.example.com","source":"dashboard"}]}`. Entries with source `environment` come from `WEBHOOK_ALLOWED_HOSTS` and are read-only. Use an exact, publicly resolvable hostname without a scheme, port, path or wildcard. Changes apply to all apps in the current environment at URL save and on each delivery attempt, including retries. Removing a host preserves configured URLs and secrets. Owner routes require the owner token. The dashboard proxy also requires a same-origin browser request for mutations.
 

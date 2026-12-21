@@ -40,11 +40,16 @@ From the gateway repo run `node tests/mcp-smoke.mjs https://gateway.byle.me/mcp`
 
 The endpoint accepts MCP POSTs with a 32 KiB body limit and returns HTTP 405 on a plain browser GET. Use the plain URL without query parameters or an Authorization header. The service accepts requests from native clients without an Origin header and checks browser origins against the dashboard. It allows 180 calls per minute per client address per web process. The VPS proxy overwrites X-Forwarded-For. With TRUST_PROXY disabled, callers share the process limit.
 
-For a custom single-origin HTTPS deployment, pass `MCP_PUBLIC_ORIGIN` to the web container as the exact dashboard origin without a trailing slash. Preserve Host and forward `/mcp` to Next.js. For custom split deployments also update `gatewayApiOrigin` in `apps/web/lib/integration-prompt.ts` for the public API host. The built-in Byle environments need no new configuration.
+For a custom single-origin HTTPS deployment, pass `MCP_PUBLIC_ORIGIN` to the web container as the exact dashboard origin without a trailing slash. Preserve Host and forward both `/mcp` and `/mcp/apps` to Next.js. For custom split deployments also update `gatewayApiOrigin` in `apps/web/lib/integration-prompt.ts` for the public API host. The built-in Byle environments need no new configuration.
 
 ## Create apps with MCP
 
-Keep the public documentation connection. For app creation, sign in to the [Sandbox dashboard](https://gateway.byle.me) or [Live dashboard](https://live-gateway.byle.me). Under **Integration → Create apps with MCP**, select **Create MCP token**. Store the one-time value in the environment that starts your client as `BYLE_MCP_TOKEN`. Keep it out of prompts, arguments, URLs, shell history and source control.
+Keep the public documentation connection. To let an agent create apps, open **Integration → Create apps with MCP** in the [Sandbox dashboard](https://gateway.byle.me) or [Live dashboard](https://live-gateway.byle.me).
+
+1. If the agent should also set up webhooks, check **Allow webhook setup** before selecting **Create MCP token**. This lets it add public hostnames to the allowlist for **every app in this environment**. It can assign the first webhook only to active apps it creates with this token.
+2. Select **Create MCP token**. Store the one-time value as `BYLE_MCP_TOKEN` in the environment that starts your client. Keep it out of prompts, tool arguments, URLs, shell history and source control.
+
+Existing tokens retain their permissions. Check for the **Apps + webhooks** label on the token. If you already created an app with an **Apps only** token, [configure its webhook in the dashboard](#4-receive-signed-status-notifications). A new token cannot take over an existing app.
 
 For [Codex](https://developers.openai.com/codex/mcp/), register the private connection and restart your session.
 
@@ -54,7 +59,7 @@ codex mcp add byle-apps --url https://gateway.byle.me/mcp/apps --bearer-token-en
 
 For Live use `https://live-gateway.byle.me/mcp/apps` and a Live token. If using both, set distinct connection names and token variables. Clients must send the token as a bearer credential on every request. Dashboard cookies and payment keys cannot authorize MCP calls.
 
-Ask your agent to create a new app by name in the chosen environment. The only private tool is `byle_create_application`. A synthetic call uses these arguments.
+Ask your agent to call `byle_create_application` with the app name and environment. The following examples use synthetic values.
 
 ```json
 {
@@ -68,11 +73,42 @@ Generate a fresh UUID for each new app. On a timeout, replay exactly the same ar
 
 The response contains the app ID, name, key prefix, environment, whether the key is available, and a dashboard link. Follow that link and choose **Reveal key** within one hour. Save the key to your backend as `GATEWAY_KEY`. After collection or expiry use **Keys & webhooks → Rotate API key** only if you need a replacement. Rotation immediately invalidates the previous key.
 
-Tokens expire after 30 days. Choose **Revoke token** under **Integration** to stop further MCP access. Existing apps and their payment keys stay active. The private tool cannot read secrets, manage existing apps or access payments.
+Tokens expire after 30 days. Choose **Revoke token** under **Integration** to stop further MCP access. Apps, keys, webhook settings and allowlist entries remain in place. MCP tools cannot read secrets or access payments.
+
+### Set up a webhook with MCP
+
+Use the same token with **Allow webhook setup** enabled for all three calls, including app creation. Choose a distinct UUID for each operation. If a request times out, retry with the same token and arguments, including the original `idempotencyKey`. An identical retry never rotates a signing secret.
+
+**1. Add the hostname.** Ask the agent to call `byle_add_webhook_host` with the exact public hostname of your receiver. Omit the scheme, path, port and wildcards. Skip this step for an already allowed host. Each token can add up to 20 new hostnames in a rolling 24-hour period.
+
+For a previously removed hostname, MCP requires a token issued after removal and checks that no app or pending delivery still uses the host. If either condition fails, review the affected destinations in **API keys → Webhook allowlist** before restoring access in the dashboard.
+
+```json
+{
+  "environment": "sandbox",
+  "hostname": "hooks.example.com",
+  "idempotencyKey": "74ff1bd6-beab-4b02-a55a-7ec3a11947a5"
+}
+```
+
+**2. Set the first webhook.** Call `byle_configure_webhook` using the `id` returned by `byle_create_application` as `appId`. Use an HTTPS endpoint on port 443 with no credentials, query, fragment or redirect. Replace the sample hostname and app ID with your own values.
+
+```json
+{
+  "environment": "sandbox",
+  "appId": "c9a982e1-2ea4-445b-9cba-f0e89fc550f5",
+  "url": "https://hooks.example.com/webhooks/byle",
+  "idempotencyKey": "664d1db4-c4d5-47c9-9000-bc35f04a0412"
+}
+```
+
+**3. Collect the secret.** The gateway generates the signing secret. The agent receives a `secretClaimable` flag. Once the owner collects the secret, a retry returns `secretClaimable: false`. Within one hour of webhook setup, sign in and choose **API keys → Reveal signing secret** for that app. Store the value immediately as `GATEWAY_WEBHOOK_SECRET` in your receiving backend. The API key and signing secret each have a separate one-time reveal. Keep both out of chat.
+
+Revoking the app’s API key or changing the webhook in the dashboard cancels any pending signing secret reveal. If you lose the secret or miss the one-hour window, choose **Keys & webhooks → Rotate signing secret** in the dashboard. Update your backend and retain the previous secret while earlier events are still queued. Use the dashboard to replace a configured URL or remove an allowed host.
 
 ## 1. Register and protect your key
 
-Connect to the owner dashboard, add an application, and copy its one-time API key. Keep it in your app backend’s secret store:
+If you used MCP, use the API key you collected for that app. Otherwise, add an application in the owner dashboard and copy its one-time key. Save the following settings in your app backend’s secret store.
 
 ```dotenv
 GATEWAY_URL=https://payments.your-domain.com
@@ -124,6 +160,8 @@ For an embedded flow, `payment.qr` is the raw EMVCo string. Render it with your 
 ## 4. Receive signed status notifications
 
 The gateway operator must configure a stable, random `WEBHOOK_ENCRYPTION_KEY` once on the gateway API. Keep that key on the gateway.
+
+If you already [set up the webhook with MCP](#set-up-a-webhook-with-mcp), skip to step 5. Saving the same URL in the dashboard rotates the signing secret.
 
 1. In the intended Live or Sandbox dashboard, open **API keys → Webhook allowlist → Add hostname**. The same control is available inside **Keys & webhooks**. If the hostname is already listed, go to step 3.
 2. Enter only the public hostname, such as `hooks.example.com`. Omit the scheme, port, path and wildcards. Each subdomain needs its own entry. All DNS answers must be public.
@@ -183,7 +221,7 @@ Within one transaction in **your app database**:
 
 Notifications are at least once and can arrive out of order; fetch the current payment if uncertain. Each delivery retry has a fresh timestamp/signature but the **same event ID and body**. Ten automatic attempts are allowed, with exponential backoff from 30 seconds up to one hour. Inspect failures in the payment timeline and use **Resend notification** after fixing your app.
 
-Saving a webhook URL again generates a new signing secret for future events. Queued events keep their old URL/secret. Keep the old verification secret available while those deliveries drain, or manually resolve their orders before removing it. An empty URL disables future events without deleting queued history.
+Saving a webhook URL again in the dashboard generates a new signing secret for future events. Queued events keep their old URL/secret. Keep the old verification secret available while those deliveries drain, or manually resolve their orders before removing it. An empty URL disables future events without deleting queued history.
 
 ## 5. Verify or poll payment status
 

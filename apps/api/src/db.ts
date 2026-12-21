@@ -80,6 +80,15 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS mcp_token_id uuid REFERENCES mcp_tokens(id);
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS mcp_request_hash text UNIQUE;
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS mcp_sealed_key text;
-INSERT INTO gateway_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7) ON CONFLICT DO NOTHING;
+ALTER TABLE mcp_tokens ADD COLUMN IF NOT EXISTS webhooks boolean NOT NULL DEFAULT false;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS mcp_webhook_claim_until timestamptz;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS mcp_webhook_locked boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS mcp_webhook_requests (
+ token_id uuid NOT NULL REFERENCES mcp_tokens(id),
+ request_hash text NOT NULL, payload_hash text NOT NULL,
+ added_host boolean NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (token_id, request_hash)
+);
+INSERT INTO gateway_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8) ON CONFLICT DO NOTHING;
 CREATE INDEX IF NOT EXISTS payments_created_idx ON payments(created_at DESC);
 `;

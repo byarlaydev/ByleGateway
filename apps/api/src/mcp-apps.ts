@@ -15,7 +15,7 @@ import { providerMode } from "./provider";
 import { hash } from "./rules";
 import { seal, unseal } from "./webhooks";
 
-async function transaction<T>(run: (client: PoolClient) => Promise<T>) {
+export async function transaction<T>(run: (client: PoolClient) => Promise<T>) {
   const client = await db.connect();
   try {
     await client.query("BEGIN");
@@ -32,21 +32,22 @@ async function transaction<T>(run: (client: PoolClient) => Promise<T>) {
 
 export async function listMcpTokens() {
   const { rows } = await db.query(
-    `SELECT id,prefix,created_at,expires_at,last_used_at FROM mcp_tokens
+    `SELECT id,prefix,created_at,expires_at,last_used_at,webhooks FROM mcp_tokens
      WHERE revoked_at IS NULL AND expires_at>now() ORDER BY created_at DESC`,
   );
   return { tokens: rows };
 }
 
-export function issueMcpToken() {
+export function issueMcpToken(webhooks: unknown = false) {
+  if (typeof webhooks !== "boolean") throw new BadRequestException("Invalid webhook permission");
   return transaction(async (client) => {
     const token = "byle_mcp_" + randomBytes(32).toString("hex");
     const id = randomUUID();
     const { rows } = await client.query(
-      "INSERT INTO mcp_tokens(id,token_hash,prefix) VALUES($1,$2,$3) RETURNING expires_at",
-      [id, hash(token), token.slice(0, 17)],
+      "INSERT INTO mcp_tokens(id,token_hash,prefix,webhooks) VALUES($1,$2,$3,$4) RETURNING expires_at",
+      [id, hash(token), token.slice(0, 17), webhooks],
     );
-    await auditLog("mcp.token_created", { tokenId: id }, client);
+    await auditLog("mcp.token_created", { tokenId: id, webhooks }, client);
     return { token, expires_at: rows[0].expires_at };
   });
 }
@@ -69,7 +70,7 @@ export async function mcpAccess(token: unknown, client?: PoolClient) {
   if (typeof token !== "string" || !/^byle_mcp_[a-f0-9]{64}$/.test(token))
     throw new UnauthorizedException();
   const { rows } = await (client ?? db).query(
-    `SELECT id FROM mcp_tokens
+    `SELECT id,webhooks FROM mcp_tokens
      WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()` +
       (client ? " FOR UPDATE" : ""),
     [hash(token)],
@@ -77,7 +78,7 @@ export async function mcpAccess(token: unknown, client?: PoolClient) {
   if (!rows.length) throw new UnauthorizedException();
   const environment = providerMode();
   if (environment === "unconfigured") throw new ServiceUnavailableException();
-  return { tokenId: rows[0].id as string, environment };
+  return { tokenId: rows[0].id as string, environment, webhooks: rows[0].webhooks === true };
 }
 
 export function applicationName(value: unknown) {

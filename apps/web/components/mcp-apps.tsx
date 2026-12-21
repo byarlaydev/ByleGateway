@@ -6,6 +6,7 @@ import { McpConnection } from "./mcp-setup";
 type Token = {
   id: string;
   prefix: string;
+  webhooks: boolean;
   created_at: string;
   expires_at: string;
   last_used_at: string | null;
@@ -25,7 +26,7 @@ export function McpApps({
   copy: (text: string) => void;
   api: {
     (path: string): Promise<{ tokens: Token[] }>;
-    (path: string, method: "POST", body: object): Promise<{ token: string; expires_at: string }>;
+    (path: string, method: "POST", body: { webhooks: boolean }): Promise<{ token: string; expires_at: string }>;
     (path: string, method: "DELETE"): Promise<{ revoked: boolean }>;
   };
   onToken: (token: string, expiresAt: string) => void;
@@ -33,6 +34,7 @@ export function McpApps({
   const [tokens, setTokens] = useState<Token[] | null>(null);
   const [revoking, setRevoking] = useState<Token | null>(null);
   const [busy, setBusy] = useState(false);
+  const [webhooks, setWebhooks] = useState(false);
   const [reload, setReload] = useState(0);
   const [error, setError] = useState("");
   const endpoint = origin + "/mcp/apps";
@@ -64,7 +66,8 @@ export function McpApps({
         await api(path + "/" + revoking.id, "DELETE");
         setRevoking(null);
       } else {
-        const { token, expires_at } = await api(path, "POST", {});
+        const { token, expires_at } = await api(path, "POST", { webhooks });
+        setWebhooks(false);
         onToken(token, expires_at);
       }
       refresh();
@@ -82,14 +85,28 @@ export function McpApps({
         <span className="badge neutral"><LockSimple size={14} /> Private · {environment}</span>
       </div>
       <p>
-        Give your agent a 30-day token to create apps and API keys in this workspace. It can’t
-        read the keys, change existing apps or access payments.
+        Give your agent a 30-day token to create apps and API keys. The agent can’t read secrets
+        or access payments.
+      </p>
+      <label className="ack mcp-permission">
+        <input
+          type="checkbox"
+          aria-describedby="mcp-webhook-access"
+          checked={webhooks}
+          disabled={busy}
+          onChange={(e) => setWebhooks(e.target.checked)}
+        />
+        Allow webhook setup
+      </label>
+      <p id="mcp-webhook-access">
+        The agent can add hostnames to the allowlist for all apps in {environment}. It can set the
+        first webhook only for apps it creates with this token. It can’t replace an existing webhook.
       </p>
       <div className="mcp-token-actions">
         <button className="primary" disabled={busy || !tokens} onClick={changeToken}>
           <Key /> {busy && !revoking ? "Creating…" : "Create MCP token"}
         </button>
-        <small>Up to 20 new apps per token in 24 hours.</small>
+        <small>Up to 20 new apps{webhooks && " and 20 new hostnames"} per token in 24 hours.</small>
       </div>
       {error && !revoking && (
         <div role="alert">
@@ -102,7 +119,10 @@ export function McpApps({
           {tokens.map((item) => (
             <li key={item.id}>
               <div>
-                <code>{item.prefix}••••</code>
+                <div className="mcp-token-scope">
+                  <code>{item.prefix}••••</code>
+                  <span className="badge neutral">{item.webhooks ? "Apps + webhooks" : "Apps only"}</span>
+                </div>
                 <p>
                   Created {date(item.created_at)} · Expires {date(item.expires_at)} ·{" "}
                   {item.last_used_at ? "Last used " + date(item.last_used_at) : "Never used"} · MMT
@@ -143,9 +163,13 @@ export function McpApps({
       />
       <p className="mcp-example">
         Ask your agent to run <code>byle_create_application</code> with the app name and environment.
-        Within one hour, open <a className="text-link" href="/?view=keys">API keys</a> and select{" "}
-        <strong>Reveal key</strong> once. After that, use <strong>Keys &amp; webhooks → Rotate API key</strong>{" "}
-        if you need a replacement.
+        With webhook access, it can then run <code>byle_add_webhook_host</code> and{" "}
+        <code>byle_configure_webhook</code>.
+      </p>
+      <p className="mcp-example">
+        In <a className="text-link" href="/?view=keys">API keys</a>, select <strong>Reveal key</strong> and,
+        if configured, <strong>Reveal signing secret</strong>. You can reveal each secret once within
+        one hour of its creation. After that, rotate it under <strong>Keys &amp; webhooks</strong> if needed.
       </p>
       {revoking && (
         <Modal
@@ -159,7 +183,7 @@ export function McpApps({
         >
           <p>
             Agents using <code>{revoking.prefix}••••</code> will lose access immediately.
-            Existing apps and API keys will keep working.
+            Existing apps, API keys and webhook settings will stay in place.
           </p>
           <div className="action-row">
             <button

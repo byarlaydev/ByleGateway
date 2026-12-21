@@ -574,6 +574,16 @@ pre {
   }
 }
 
+.mcp-permission {
+  margin-top: 12px;
+  min-height: 38px;
+  width: fit-content;
+}
+#mcp-webhook-access {
+  margin-left: 27px;
+  font-size: 13px;
+}
+.mcp-token-scope,
 .mcp-token-actions,
 .mcp-tokens li {
   display: flex;

@@ -114,7 +114,7 @@ async function handler(
       webhookHosts ||
       (route === "admin/mcp-tokens" && ["GET", "POST"].includes(req.method)) ||
       (req.method === "DELETE" && /^admin\/mcp-tokens\/[a-f0-9-]{36}$/.test(route)) ||
-      (req.method === "POST" && /^admin\/apps\/[a-f0-9-]{36}\/claim-key$/.test(route)) ||
+      (req.method === "POST" && /^admin\/apps\/[a-f0-9-]{36}\/(claim-key|claim-webhook-secret)$/.test(route)) ||
       deletingApp ||
       route === "admin/overview" ||
       route === "admin/setup" ||

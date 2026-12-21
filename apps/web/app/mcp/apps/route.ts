@@ -19,7 +19,7 @@ async function handle(request: Request) {
 
   // Never forward caller-supplied URLs, headers, cookies or redirects. The app
   // token cannot authenticate against the payment API or dashboard proxy.
-  const internal = (path: "access" | "applications", body?: object) =>
+  const internal = (path: "access" | "applications" | "webhook-hosts" | "webhooks", body?: object) =>
     fetch((process.env.API_ORIGIN || "http://127.0.0.1:4000") + "/admin/mcp/" + path, {
       method: body ? "POST" : "GET",
       headers: {
@@ -37,18 +37,18 @@ async function handle(request: Request) {
     if (access.status === 401) return unauthorized();
     if (access.status === 429) return noStore(new Response("Retry later", { status: 429 }));
     if (!access.ok) throw new Error();
-    const { environment } = await access.json();
+    const { environment, webhooks } = await access.json();
     const expected = environmentForHost(new URL(origin).host);
     if ((environment !== "live" && environment !== "sandbox") || (expected && expected !== environment))
       throw new Error();
 
     const handler = createMcpHandler(
-      () => createAppServer(origin, environment, (body) => internal("applications", body)),
+      () => createAppServer(origin, environment, internal, webhooks === true),
       { maxRequestBodySize: 32768, maxSubscriptions: 0, logger: {} },
     );
     return noStore(await handler.fetch(request));
   } catch {
-    return noStore(new Response("App creation unavailable. Check the workspace configuration.", {
+    return noStore(new Response("Private MCP unavailable. Check the workspace configuration.", {
       status: 503,
     }));
   }

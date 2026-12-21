@@ -31,7 +31,8 @@ import { assertSame, equal, hash, paymentInput, publicHttpsOrigin, verifyCallbac
 import { provider, providerMode, upstream, providerReference, gatewayReference } from "./provider";
 import { checkout, event, find, reconcile, uuid } from "./payments";
 import { startWorker } from "./worker";
-import { seal, approveWebhookUrl } from "./webhooks";
+import { claimWebhookSecret, mcpWebhook, webhookClaimable } from "./mcp-webhooks";
+import { seal, approveWebhookUrl, generateWebhookSecret } from "./webhooks";
 import { listWebhookHosts, changeWebhookHost } from "./webhook-hosts";
 import { beginMfa, changeMfa, enableMfa, mfaStatus, verifyOwnerMfa } from "./mfa";
 import { auditLog, recentAudit } from "./audit";
@@ -202,6 +203,7 @@ class GatewayController {
     const [apps, summary, count, payments, activity] = await Promise.all([
       db.query(
         `SELECT id,name,key_prefix,active,created_at,webhook_url,${claimable} AS key_claimable,
+          ${webhookClaimable} AS webhook_secret_claimable,
           (SELECT count(*) FROM payments WHERE app_id=apps.id) AS payment_count
          FROM apps WHERE deleted_at IS NULL ORDER BY created_at DESC`,
       ),
@@ -415,9 +417,11 @@ class GatewayController {
     owner(req);
     return listMcpTokens();
   }
-  @Post("admin/mcp-tokens") async issueToken(@Req() req: Request) {
+  @Post("admin/mcp-tokens") async issueToken(
+    @Req() req: Request, @Body() body: { webhooks?: unknown },
+  ) {
     owner(req);
-    return issueMcpToken();
+    return issueMcpToken(body?.webhooks);
   }
   @Delete("admin/mcp-tokens/:id") async revokeToken(
     @Req() req: Request, @Param("id") id: string,
@@ -431,17 +435,35 @@ class GatewayController {
     owner(req);
     return claimAppKey(uuid(id));
   }
+  @Post("admin/apps/:id/claim-webhook-secret") @HttpCode(200) async claimSigningSecret(
+    @Req() req: Request, @Param("id") id: string,
+  ) {
+    owner(req);
+    return claimWebhookSecret(uuid(id));
+  }
   // Only the server-side MCP handler may call these internal routes.
   @Get("admin/mcp/access") async checkMcp(@Req() req: Request) {
     owner(req);
-    const { environment } = await mcpAccess(req.headers["x-byle-mcp-token"]);
-    return { environment };
+    const { environment, webhooks } = await mcpAccess(req.headers["x-byle-mcp-token"]);
+    return { environment, webhooks };
   }
   @Post("admin/mcp/applications") async createWithMcp(
     @Req() req: Request, @Body() body: Record<string, unknown>,
   ) {
     owner(req);
     return createMcpApplication(req.headers["x-byle-mcp-token"], body);
+  }
+  @Post("admin/mcp/webhook-hosts") @HttpCode(200) async allowWithMcp(
+    @Req() req: Request, @Body() body: Record<string, unknown>,
+  ) {
+    owner(req);
+    return mcpWebhook(req.headers["x-byle-mcp-token"], "add", body);
+  }
+  @Post("admin/mcp/webhooks") @HttpCode(200) async configureWithMcp(
+    @Req() req: Request, @Body() body: Record<string, unknown>,
+  ) {
+    owner(req);
+    return mcpWebhook(req.headers["x-byle-mcp-token"], "configure", body);
   }
   @Post("admin/apps/:id/rotate-key") async rotate(
     @Req() req: Request,
@@ -483,9 +505,10 @@ class GatewayController {
     owner(req);
     uuid(id);
     const url = body?.url === "" ? null : await approveWebhookUrl(body?.url);
-    const secret = url ? `whsec_${randomBytes(32).toString("hex")}` : null;
+    const secret = url ? generateWebhookSecret() : null;
     const { rows } = await db.query(
-      "UPDATE apps SET webhook_url=$2,webhook_secret=$3 WHERE id=$1 AND deleted_at IS NULL RETURNING id,webhook_url",
+      `UPDATE apps SET webhook_url=$2,webhook_secret=$3,mcp_webhook_claim_until=NULL,
+         mcp_webhook_locked=true WHERE id=$1 AND deleted_at IS NULL RETURNING id,webhook_url`,
       [id, url, secret ? seal(secret) : null],
     );
     if (!rows[0]) throw new NotFoundException();
@@ -533,7 +556,8 @@ class GatewayController {
   ) {
     owner(req);
     const result = await db.query(
-      "UPDATE apps SET active=false,mcp_sealed_key=NULL WHERE id=$1 AND deleted_at IS NULL RETURNING id",
+      `UPDATE apps SET active=false,mcp_sealed_key=NULL,mcp_webhook_claim_until=NULL,
+         mcp_webhook_locked=true WHERE id=$1 AND deleted_at IS NULL RETURNING id`,
       [uuid(id)],
     );
     if (!result.rowCount) throw new NotFoundException();

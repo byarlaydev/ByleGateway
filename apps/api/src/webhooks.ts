@@ -32,6 +32,9 @@ function encryptionKey() {
     );
   return createHash("sha256").update(secret).digest();
 }
+export function generateWebhookSecret() {
+  return "whsec_" + randomBytes(32).toString("hex");
+}
 export function seal(secret: string) {
   const iv = randomBytes(12),
     cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);

@@ -279,11 +279,11 @@ export default function Dashboard({
       await load();
     });
   }
-  function claimKey(app: App) {
+  function claimSecret(app: App, kind: "key" | "webhook-secret") {
     void action(async () => {
       try {
-        const result = await api("admin/apps/" + app.id + "/claim-key", "POST", {});
-        showSecret(app.name, result.key);
+        const result = await api(`admin/apps/${app.id}/claim-${kind}`, "POST", {});
+        showSecret(app.name, kind === "key" ? result.key : result.secret);
       } finally {
         await load();
       }
@@ -848,8 +848,17 @@ const payment = await response.json();`;
                     <Status status={a.active ? "ACTIVE" : "REVOKED"} />
                     <div className="app-actions">
                       {a.active && a.key_claimable && (
-                        <button className="primary" disabled={busy} onClick={() => claimKey(a)}>
+                        <button className="primary" disabled={busy} onClick={() => claimSecret(a, "key")}>
                           <Key /> Reveal key
+                        </button>
+                      )}
+                      {a.active && a.webhook_secret_claimable && (
+                        <button
+                          className="primary"
+                          disabled={busy}
+                          onClick={() => claimSecret(a, "webhook-secret")}
+                        >
+                          <ShieldCheck /> Reveal signing secret
                         </button>
                       )}
                       <button

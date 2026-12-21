@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import type { PoolClient } from "pg";
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import { domainToASCII } from "node:url";
@@ -41,9 +42,12 @@ export async function listWebhookHosts(client: Pick<typeof db, "query"> = db) {
 }
 
 // Read the current policy on each save and delivery, including retries on other workers.
-export async function webhookHostAllowed(hostname: string) {
+export async function webhookHostAllowed(hostname: string, client?: PoolClient) {
   if (environmentHosts().has(hostname)) return true;
-  const result = await db.query("SELECT 1 FROM webhook_hosts WHERE hostname=$1", [hostname]);
+  const result = await (client ?? db).query(
+    "SELECT 1 FROM webhook_hosts WHERE hostname=$1" + (client ? " FOR SHARE" : ""),
+    [hostname],
+  );
   return result.rowCount === 1;
 }
 

@@ -1,4 +1,5 @@
 // Run with the local web/API pair and a disposable migrated database, as in tests/session.cjs.
+// Start the API with --require ./apps/api/test/public-dns.cjs for the local DNS fixtures.
 // Uses test credentials only. No payment is created and no provider is contacted.
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -11,9 +12,11 @@ const web = "http://127.0.0.1:3000";
 const api = "http://127.0.0.1:4000";
 const endpoint = new URL(web + "/mcp/apps");
 const tool = "byle_create_application";
+const addHost = "byle_add_webhook_host";
+const configure = "byle_configure_webhook";
 const run = randomUUID();
 const request = { name: "MCP " + run, environment: "sandbox", idempotencyKey: run };
-assert.ok(process.env.DATABASE_URL && process.env.OWNER_PASSWORD, "Local test settings required");
+assert.ok(process.env.DATABASE_URL && process.env.OWNER_PASSWORD && process.env.OWNER_TOKEN, "Local test settings required");
 const db = new PgClient({ connectionString: process.env.DATABASE_URL });
 assert.ok(["localhost", "127.0.0.1", "::1"].includes(db.host) || db.host.startsWith("/"));
 const client = new Client({ name: "byle-apps-test", version: "1.0.0" });
@@ -42,8 +45,9 @@ function discovery(headers = {}, suffix = "") {
 // Assert on booleans so a failing test never prints response bodies with credentials.
 function checkRedaction(value) {
   const text = JSON.stringify(value);
-  assert.ok(!/(bg_|byle_mcp_)[a-f0-9]{64}/i.test(text), "Secret in response");
+  assert.ok(!/(bg_|byle_mcp_|whsec_)[a-f0-9]{64}/i.test(text), "Secret in response");
   assert.ok(!text.includes(cookie) && !text.includes(hash(token)), "Session or token hash in response");
+  assert.ok(!text.includes(process.env.OWNER_TOKEN), "Service credential in response");
 }
 
 async function ownerData(path, method, body) {
@@ -53,19 +57,20 @@ async function ownerData(path, method, body) {
   return res.json();
 }
 
-async function issueToken() {
-  const result = await ownerData("admin/mcp-tokens", "POST", {});
+async function issueToken(options = {}) {
+  const result = await ownerData("admin/mcp-tokens", "POST", options);
   assert.ok(/^byle_mcp_[a-f0-9]{64}$/.test(result.token));
   assert.ok(Date.parse(result.expires_at) > Date.now());
   const list = await ownerData("admin/mcp-tokens");
   assert.ok(!JSON.stringify(list).includes(result.token));
   const issued = list.tokens.find((t) => t.prefix === result.token.slice(0, 17));
   assert.ok(issued && !issued.token && !issued.token_hash);
+  assert.equal(issued.webhooks, options.webhooks ?? false);
   return { id: issued.id, secret: result.token };
 }
 
-async function create(args, expectError = false) {
-  const result = await client.callTool({ name: tool, arguments: args });
+async function create(args, expectError = false, connection = client) {
+  const result = await connection.callTool({ name: tool, arguments: args });
   checkRedaction(result);
   assert.equal(Boolean(result.isError), expectError, "Unexpected tool outcome for " + args.name);
   if (expectError) return;
@@ -80,7 +85,7 @@ async function lookup(id) {
   const report = await ownerData("admin/overview");
   checkRedaction(report);
   const app = report.apps.find((item) => item.id === id);
-  if (app) assert.ok(!("key_hash" in app) && !("mcp_sealed_key" in app));
+  if (app) assert.ok(!("key_hash" in app) && !("mcp_sealed_key" in app) && !("webhook_secret" in app));
   return app;
 }
 
@@ -90,6 +95,187 @@ async function keyStatus(key) {
     headers: bearer(key),
     redirect: "error",
   })).status;
+}
+
+function connect(connection, secret) {
+  return connection.connect(new StreamableHTTPClientTransport(endpoint, {
+    requestInit: { headers: bearer(secret), redirect: "error" },
+    fetch: (input, init) => {
+      const req = new Request(input, init);
+      assert.ok(req.url === endpoint.href);
+      return fetch(req, { redirect: "error" });
+    },
+  }));
+}
+
+async function testWebhooks(otherAppId, foreign) {
+  const hostname = "hooks.example.com";
+  const url = "https://" + hostname + "/webhooks/" + run;
+  const existing = async () => (await ownerData("admin/webhook-hosts")).hosts.some((h) => h.hostname === hostname);
+  const preexisting = await existing();
+  const add = { environment: "sandbox", hostname, idempotencyKey: randomUUID() };
+  const setup = (appId) => ({ environment: "sandbox", appId, url, idempotencyKey: randomUUID() });
+  const claim = (id) => "admin/apps/" + id + "/claim-webhook-secret";
+  const connection = new Client({ name: "byle-webhooks-test", version: "1.0.0" });
+  const scoped = await issueToken({ webhooks: true });
+  const revoke = "admin/mcp-tokens/" + scoped.id;
+  let revoked = false;
+
+  async function call(name, args, expectError = false) {
+    const result = await connection.callTool({ name, arguments: args });
+    checkRedaction(result);
+    assert.ok(!JSON.stringify(result).includes(hash(scoped.secret)));
+    assert.equal(Boolean(result.isError), expectError, "Unexpected " + name + " outcome");
+    if (expectError) return;
+    const data = result.structuredContent;
+    assert.ok(data && !("secret" in data) && !("key" in data));
+    assert.equal(data.environment, "sandbox");
+    if (name === addHost) assert.equal(data.hostname, args.hostname);
+    else assert.equal(data.appId, args.appId);
+    return data;
+  }
+
+  async function newApp(suffix) {
+    const name = request.name + " " + suffix;
+    return create({ ...request, name, idempotencyKey: randomUUID() }, false, connection);
+  }
+  async function signingKey(id) {
+    const { rows } = await db.query(
+      "SELECT webhook_secret FROM apps WHERE id=$1 AND mcp_token_id=$2",
+      [id, scoped.id],
+    );
+    return rows[0].webhook_secret;
+  }
+
+  try {
+    await connect(connection, scoped.secret);
+    const { tools } = await connection.listTools();
+    assert.deepEqual(tools.map((t) => t.name).sort(), [tool, addHost, configure].sort());
+    for (const t of tools) {
+      assert.ok(t.outputSchema);
+      assert.equal(t.annotations.readOnlyHint, false);
+      assert.equal(t.annotations.idempotentHint, true);
+    }
+    // Exercise both internal gates independently of what the MCP client advertises.
+    for (const [route, body] of [["webhook-hosts", add], ["webhooks", setup(otherAppId)]]) {
+      const path = "admin/mcp/" + route;
+      assert.equal((await dashboard(path, "POST", body)).status, 404);
+      const direct = (credential, mcp) => fetch(api + "/" + path, {
+        method: "POST",
+        redirect: "error",
+        headers: { ...bearer(credential), "Content-Type": "application/json", "X-Byle-MCP-Token": mcp },
+        body: JSON.stringify(body),
+      });
+      assert.equal((await direct(scoped.secret, scoped.secret)).status, 401);
+      assert.equal((await direct(process.env.OWNER_TOKEN, token)).status, 403);
+    }
+
+    const app = await newApp("webhook");
+    const config = setup(app.id);
+    for (const patch of [
+      { environment: "live" }, { idempotencyKey: "short" }, { hostname: "*.example.com" },
+      { hostname: "https://hooks.example.com" }, { hostname: "private.example.com" },
+    ]) await call(addHost, { ...add, ...patch }, true);
+    if (!preexisting) {
+      await call(configure, config, true);
+      // Exercise the rolling host limit without sending twenty DNS lookups.
+      await db.query(
+        `INSERT INTO mcp_webhook_requests(token_id,request_hash,payload_hash,added_host)
+         SELECT $1,'quota-fixture-'||n,'fixture',true FROM generate_series(1,20) n`, [scoped.id],
+      );
+      await call(addHost, add, true);
+      assert.ok(!(await existing()));
+      await db.query(
+        `UPDATE mcp_webhook_requests SET created_at=now()-interval '25 hours'
+         WHERE token_id=$1 AND request_hash='quota-fixture-1'`, [scoped.id],
+      );
+    }
+    await Promise.all([call(addHost, add), call(addHost, add)]);
+    assert.ok(await existing());
+    await call(addHost, { ...add, hostname: "payments.example.com" }, true);
+    await call(addHost, { ...add, hostname: "payments.example.com", idempotencyKey: randomUUID() });
+    await call(configure, setup(otherAppId), true);
+    assert.ok(!(await lookup(otherAppId)).webhook_url);
+
+    for (const patch of [
+      { environment: "live" }, { idempotencyKey: "short" }, { secret: "dummy" },
+      { url: "http://" + hostname }, { url: url + "?credential=dummy" }, { url: url + "#fragment" },
+      { url: "https://user:password@" + hostname }, { url: "https://" + hostname + ":9000" },
+    ]) await call(configure, { ...config, ...patch }, true);
+    assert.ok(!(await lookup(app.id)).webhook_url);
+
+    const configs = await Promise.all([call(configure, config), call(configure, config)]);
+    assert.ok(configs.every((data) => data.secretClaimable === true));
+    const saved = await lookup(app.id);
+    assert.ok(saved.webhook_url === url && saved.webhook_secret_claimable);
+    const encrypted = await signingKey(app.id);
+    assert.ok(encrypted && !encrypted.includes("whsec_"));
+    assert.ok(!JSON.stringify(configs).includes(encrypted));
+    await call(configure, { ...config, url: url + "/changed" }, true);
+    await call(configure, { ...setup(app.id), url: url + "/changed" }, true);
+    await call(configure, setup(app.id));
+    assert.ok((await signingKey(app.id)) === encrypted, "A retry rotated the signing secret");
+
+    const path = claim(app.id);
+    assert.equal((await dashboard(path, "POST", {}, bearer(scoped.secret))).status, 401);
+    assert.equal((await dashboard(path, "POST", {}, foreign)).status, 403);
+    const claims = await Promise.all([dashboard(path, "POST", {}), dashboard(path, "POST", {})]);
+    assert.equal(claims.filter((r) => r.status === 409).length, 1);
+    const success = claims.find((r) => r.ok);
+    assert.ok(success);
+    assert.match(success.headers.get("cache-control") || "", /no-store/);
+    const { secret } = await success.json();
+    assert.ok(/^whsec_[a-f0-9]{64}$/.test(secret) && !encrypted.includes(secret));
+    assert.equal((await lookup(app.id)).webhook_secret_claimable, false);
+    assert.equal((await call(configure, config)).secretClaimable, false);
+    assert.equal((await dashboard(path, "POST", {})).status, 409);
+    assert.ok((await signingKey(app.id)) === encrypted, "Claiming must preserve the worker's key");
+    const { entries } = await ownerData("admin/audit");
+    checkRedaction(entries);
+    assert.ok(!JSON.stringify(entries).includes(encrypted));
+    for (const action of ["app.webhook_updated", "app.webhook_secret_claimed"]) {
+      assert.equal(entries.filter((e) => e.action === action && e.detail.appId === app.id).length, 1);
+    }
+
+    // Owner changes and expiry cannot be undone by a stale or fresh agent request.
+    for (const action of ["rotate", "disable", "revoke", "expire"]) {
+      const { id } = await newApp("hook " + action);
+      const args = setup(id);
+      assert.equal((await call(configure, args)).secretClaimable, true);
+      const base = "admin/apps/" + id;
+      if (action === "rotate" || action === "disable")
+        await ownerData(base + "/webhook", "POST", { url: action === "rotate" ? url : "" });
+      if (action === "revoke") await ownerData(base + "/key", "DELETE");
+      if (action === "expire") await db.query(
+        "UPDATE apps SET mcp_webhook_claim_until=now()-interval '1 minute' WHERE id=$1 AND mcp_token_id=$2",
+        [id, scoped.id],
+      );
+      const current = await signingKey(id);
+      if (action === "expire") assert.equal((await call(configure, args)).secretClaimable, false);
+      else {
+        await call(configure, args, true);
+        await call(configure, setup(id), true);
+      }
+      assert.equal((await lookup(id)).webhook_secret_claimable, false);
+      assert.equal((await dashboard(claim(id), "POST", {})).status, 409);
+      assert.ok((await signingKey(id)) === current);
+    }
+    if (!preexisting) {
+      await ownerData("admin/webhook-hosts", "DELETE", { hostname });
+      await call(addHost, add, true);
+      await call(addHost, { ...add, idempotencyKey: randomUUID() }, true);
+      await call(configure, config, true);
+      assert.ok(!(await existing()));
+    }
+    await ownerData(revoke, "DELETE");
+    revoked = true;
+    assert.equal((await discovery(bearer(scoped.secret))).status, 401);
+    await assert.rejects(connection.callTool({ name: addHost, arguments: add }));
+  } finally {
+    await connection.close();
+    if (!revoked) await dashboard(revoke, "DELETE");
+    if (!preexisting && await existing()) await dashboard("admin/webhook-hosts", "DELETE", { hostname });
+  }
 }
 
 await db.connect();
@@ -104,6 +290,7 @@ try {
   assert.equal((await dashboard("admin/mcp-tokens", "POST", {}, {})).status, 401);
   const foreign = { Cookie: cookie, Origin: "https://other.invalid" };
   assert.equal((await dashboard("admin/mcp-tokens", "POST", {}, foreign)).status, 403);
+  assert.equal((await dashboard("admin/mcp-tokens", "POST", { webhooks: "true" })).status, 400);
   ({ secret: token, id: tokenId } = await issueToken());
   const stored = await db.query("SELECT * FROM mcp_tokens WHERE id=$1", [tokenId]);
   assert.ok(stored.rows[0]?.token_hash === hash(token));
@@ -125,14 +312,7 @@ try {
   });
   assert.equal(internal.status, 401);
 
-  await client.connect(new StreamableHTTPClientTransport(endpoint, {
-    requestInit: { headers: bearer(token), redirect: "error" },
-    fetch: (input, init) => {
-      const req = new Request(input, init);
-      assert.ok(req.url === endpoint.href);
-      return fetch(req, { redirect: "error" });
-    },
-  }));
+  await connect(client, token);
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((t) => t.name), [tool]);
   assert.ok(tools[0].outputSchema);
@@ -201,6 +381,7 @@ try {
   assert.equal((await create(request)).id, first.id);
   const count = await db.query("SELECT 1 FROM apps WHERE mcp_token_id=$1", [tokenId]);
   assert.equal(count.rowCount, 20);
+  await testWebhooks(first.id, foreign);
   const expired = await issueToken();
   await db.query("UPDATE mcp_tokens SET expires_at=now()-interval '1 minute' WHERE id=$1", [expired.id]);
   assert.equal((await discovery(bearer(expired.secret))).status, 401);
@@ -232,4 +413,4 @@ try {
     await dashboard("session", "DELETE");
   }
 }
-console.log("Private MCP passed scoped access, app creation, retries, one-time key collection, expiry and revocation.");
+console.log("Private MCP passed scoped access, app and webhook setup, retries, one-time secret collection, expiry and revocation.");

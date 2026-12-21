@@ -4,7 +4,9 @@
 
 Run the normal migration before upgrading the services. Version 7 creates `mcp_tokens` and adds three nullable columns to `apps` for token attribution, retry detection and one-time key collection. Existing apps keep their current keys. The API needs the existing `WEBHOOK_ENCRYPTION_KEY` and configured payment environment. Keep the worker running to clear expired encrypted copies. The API enforces the one-hour deadline even if the worker is offline.
 
-Route `/mcp/apps` to Next.js over HTTPS, forward the Authorization header and exclude it from logs. Keep the internal API off the public network and redact `X-Byle-MCP-Token` on internal requests. The public `/mcp` endpoint remains read-only. Audit entries cover token issuance and revocation, app creation with token ID, and key collection. Token revocation takes effect on subsequent requests without restarting either service.
+Version 8 adds `mcp_tokens.webhooks`, the `mcp_webhook_requests` retry records and the `apps.mcp_webhook_claim_until` and `apps.mcp_webhook_locked` columns. Existing tokens keep app creation access only. Issue a new token with **Allow webhook setup** before creating an app that needs [automated webhook setup](INTEGRATION.md#set-up-a-webhook-with-mcp). No new environment variables are required.
+
+Route `/mcp/apps` to Next.js over HTTPS, forward the Authorization header and exclude it from logs. Keep the internal API off the public network and redact `X-Byle-MCP-Token` on internal requests. The public `/mcp` endpoint remains read-only. Audit entries cover token permissions at issuance, revocation, app creation, allowlist additions, webhook setup and secret collection. Token revocation takes effect on subsequent requests without restarting either service.
 
 ## Application deletion
 
@@ -88,7 +90,7 @@ Use **API keys → Webhook allowlist → Add hostname** or open **Keys & webhook
 
 Removing a hostname blocks subsequent attempts to that host, including queued retries and manual resends. App URLs, signing secrets and queued events remain stored. Review other apps using the same hostname before removing it. To move a receiver, allow the new hostname first, update the app URL and keep the old host and secret available until its queue drains.
 
-Only explicitly allowed HTTPS hostnames on port 443 are accepted. Private, loopback, link-local, multicast, mapped IPv4, and common transition-network addresses are blocked after DNS resolution. All DNS answers must pass; the selected vetted IP is pinned for the TLS request. Certificate verification remains enabled, redirects are not followed, and response bodies are not logged. DNS lookup is bounded to five seconds and the HTTPS request to ten seconds. Secrets are encrypted at rest and shown only when created.
+Only explicitly allowed HTTPS hostnames on port 443 are accepted. Private, loopback, link-local, multicast, mapped IPv4, and common transition-network addresses are blocked after DNS resolution. All DNS answers must pass; the selected vetted IP is pinned for the TLS request. Certificate verification remains enabled, redirects are not followed, and response bodies are not logged. DNS lookup is bounded to five seconds and the HTTPS request to ten seconds. The gateway encrypts signing secrets at rest. Dashboard setup displays a new secret immediately. For MCP setup the owner has one hour to choose **API keys → Reveal signing secret** once. Collection and expiry leave the encrypted signing secret in place for delivery.
 
 Notifications have stable event IDs and exact serialized bodies. Each attempt has a fresh signed timestamp. Receivers must deduplicate and tolerate out-of-order delivery. Non-2xx responses or errors trigger up to ten attempts with exponential backoff capped at one hour. Exhausted deliveries become FAILED. Manual resend queues the same event, destination and secret and resets attempts. Disabling an app’s URL prevents future notifications while leaving existing jobs queued.
 

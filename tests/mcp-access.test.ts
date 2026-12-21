@@ -68,3 +68,34 @@ test("private MCP validates the workspace and sanitizes unexpected API responses
   assert.ok(!valid.includes(key) && !valid.includes(bearer.slice(7)));
   assert.equal(submissions, 2);
 });
+
+test("webhook tools require explicit scope and never forward unexpected signing secrets", async (t) => {
+  const appId = "4863eb71-6898-43c5-99cb-005b3d41d166";
+  const hostname = "hooks.example.com";
+  const secret = "synthetic-signing-secret";
+  const payload = JSON.stringify({
+    jsonrpc: "2.0", id: 2, method: "tools/call",
+    params: {
+      name: "byle_configure_webhook",
+      arguments: { environment: "live", appId, url: "https://" + hostname + "/events", idempotencyKey: "example-hook-001" },
+    },
+  });
+  let webhooks: unknown = "true", submissions = 0;
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    const path = new URL(input).pathname;
+    if (path === "/admin/mcp/access") return Response.json({ environment: "live", webhooks });
+    assert.equal(path, "/admin/mcp/webhooks");
+    submissions++;
+    const result = { environment: "live", appId, hostname, secretClaimable: true };
+    return Response.json(submissions === 1 ? { ...result, secret } : result);
+  });
+  const send = async () => (await POST(call({ authorization: bearer }, payload))).text();
+  assert.match(await send(), /not found|unknown tool|isError/i);
+  assert.equal(submissions, 0);
+  webhooks = true;
+  const invalid = await send();
+  assert.ok(invalid.includes("isError") && !invalid.includes(secret));
+  const valid = await send();
+  assert.ok(valid.includes("Reveal signing secret") && valid.includes(appId));
+  assert.equal(submissions, 2);
+});

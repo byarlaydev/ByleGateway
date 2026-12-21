@@ -37,7 +37,7 @@ export async function deleteApp(id: string, name: unknown) {
 
     await client.query(
       `UPDATE apps SET deleted_at=now(), active=false, key_hash='deleted:'||id::text,
-        key_prefix='', mcp_sealed_key=NULL, webhook_url=NULL, webhook_secret=NULL WHERE id=$1`,
+        key_prefix='', mcp_sealed_key=NULL, mcp_webhook_claim_until=NULL, webhook_url=NULL, webhook_secret=NULL WHERE id=$1`,
       [id],
     );
     // Historical attempts remain visible, but there is no longer a signing secret to reuse.
