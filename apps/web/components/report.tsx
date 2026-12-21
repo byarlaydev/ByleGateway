@@ -36,6 +36,16 @@ const fmt = (ms: number, time = false) =>
   });
 const tick = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
 
+// Fine lines echo the printed pattern on Byle receipts, outside the plot.
+const engraving = (
+  <svg className="graph-engraving" viewBox="0 0 340 100" preserveAspectRatio="none"
+    fill="none" stroke="#c7f4ff" strokeOpacity=".25" strokeWidth=".8" aria-hidden="true">
+    {Array.from({ length: 31 }, (_, i) => (
+      <path key={i} d={`M0 ${10 + i * 2} C110 ${-92 + 6 * i}, 180 ${148 - 6 * i}, 350 ${12 + i * 2.4}`} />
+    ))}
+  </svg>
+);
+
 function ActivityChart({ values, days, end }: { values: number[]; days: number; end: number }) {
   const [selected, select] = useState<number | null>(null);
   const peak = Math.max(...values, 0);
@@ -144,7 +154,7 @@ export function Summary({
       <dl className="totals panel">
         <div>
           <dt>Collected</dt>
-          <dd>{money(summary.volume)} MMK</dd>
+          <dd>{money(summary.volume)} <small>MMK</small></dd>
         </div>
         <div>
           <dt>Transactions</dt>
@@ -163,6 +173,7 @@ export function Summary({
   return (
     <section className="metrics">
       <div className="panel graph-card">
+        {engraving}
         <div className="graph-heading">
           <div>
             <h2>Total collected</h2>

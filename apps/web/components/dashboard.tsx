@@ -37,9 +37,9 @@ import {
   UserCircle,
   WarningCircle,
   CreditCard,
-  Trash,
 } from "@phosphor-icons/react";
-import { AppTools, AuditLog, MfaSettings, PaymentTimeline, SetupChecklist } from "./gateway-tools";
+import { AppIcon, AppRow } from "./app-row";
+import { AuditLog, MfaSettings, PaymentTimeline, SetupChecklist } from "./gateway-tools";
 import { gatewayApiOrigin, integrationGuide, integrationPrompt } from "../lib/integration-prompt";
 import { McpSetup } from "./mcp-setup";
 import { McpApps } from "./mcp-apps";
@@ -235,7 +235,7 @@ export default function Dashboard({
     return () => window.removeEventListener("beforeunload", warn);
   }, [secret, saved]);
 
-  function navigate(label: string, filters?: { app?: string; days?: string; status?: string }) {
+  function navigate(label: string, filters?: { app?: string; days?: string; status?: string; search?: string }) {
     const path = dashboardPath(label === "Transactions", label === "API keys", scope);
     if (window.location.pathname + window.location.search !== path)
       window.history.replaceState(null, "", path);
@@ -243,7 +243,7 @@ export default function Dashboard({
     openDrawer(false);
     setPageIndex(1);
     setError("");
-    setSearch("");
+    setSearch(filters?.search ?? "");
     setStatus(filters?.status ?? "All statuses");
     setRange(filters?.days ?? defaultRange(label));
     setAppFilter(filters?.app ?? "all");
@@ -394,6 +394,13 @@ const payment = await response.json();`;
 
   const { apps, configured, total, mode, payments } = report;
   const environment = gatewayOrigin ? environmentForHost(new URL(gatewayOrigin).host) : null;
+  function openTransactions(app: App) {
+    if (!scope && app.appRef && environment && environment === mode) {
+      window.location.assign(dashboardPath(true, false, { ref: app.appRef, home: environment }));
+    } else {
+      navigate("Transactions", { app: app.id });
+    }
+  }
   const modeLabel = mode === "live" ? "Live" : mode === "sandbox" ? "Sandbox" : "Setup required";
 
   const sidebar = (
@@ -524,10 +531,12 @@ const payment = await response.json();`;
           {scope && (
             <section className="app-focus">
               <div className="app-identity">
-                <span className="app-icon" aria-hidden="true">{apps[0].name[0]}</span>
+                <AppIcon name={apps[0].name} />
                 <div>
                   <h1>{apps[0].name}</h1>
-                  <span className="app-origin">{apiOrigin}</span>
+                  <button className="app-origin" onClick={() => copy(apiOrigin)} aria-label="Copy API origin" title="Copy API origin">
+                    {apiOrigin} <Copy />
+                  </button>
                 </div>
                 {environment && environment === mode && (
                   <EnvironmentSwitch current={environment} name={apps[0].name} scope={scope} transactions={!keys} />
@@ -649,7 +658,6 @@ const payment = await response.json();`;
                       {overview ? "Recent transactions" : "Payments"}{" "}
                       <span className="count">{money(total)}</span>
                     </h2>
-
                   </div>
                   <div className="table-tools">
                     <label className="search">
@@ -706,7 +714,7 @@ const payment = await response.json();`;
                       <th>Order ID</th>
                       <th>Application</th>
                       <th>Status</th>
-                      <th>Date and time</th>
+                      <th>Time (MMT)</th>
                       <th>Amount</th>
                       <th>
                         <span className="sr-only">Details</span>
@@ -728,12 +736,12 @@ const payment = await response.json();`;
                           </button>
                         </td>
                         <td className="app-cell">
-                          <span title={p.app_name}>{p.app_name}</span>
+                          <div><AppIcon name={p.app_name} /><span title={p.app_name}>{p.app_name}</span></div>
                         </td>
                         <td className="state">
                           <Status status={p.status} />
                         </td>
-                        <td className="date">{when(p.created_at)}</td>
+                        <td className="date"><time dateTime={p.created_at}>{when(p.created_at)}</time></td>
                         <td className="amount">
                           {money(p.amount)} <small>MMK</small>
                         </td>
@@ -745,9 +753,12 @@ const payment = await response.json();`;
                   </tbody>
                 </table>
                 {!payments.length && (
-                  <div className="empty">
-                    <MagnifyingGlass />
-                    <h3>No matching payments</h3>
+                  <div className="empty" role="status">
+                    {search || status !== "All statuses" || appFilter !== "all"
+                      ? <><MagnifyingGlass /><h3>No matching payments</h3></>
+                      : page === "Needs attention"
+                        ? <><ShieldCheck /><h3>All clear</h3></>
+                        : <><ArrowsLeftRight /><h3>No payments yet</h3></>}
                     {range !== historyDays && page !== "Needs attention" && (
                       <button
                         className="text-link"
@@ -793,7 +804,7 @@ const payment = await response.json();`;
                       : "0 transactions"}
                   </span>
                   {overview ? (
-                    <button className="text-link" onClick={() => navigate("Transactions", { app: appFilter })}>
+                    <button className="text-link" onClick={() => navigate("Transactions", { app: appFilter, days: range, search, status })}>
                       View all transactions <ArrowRight />
                     </button>
                   ) : (
@@ -842,9 +853,9 @@ const payment = await response.json();`;
                       <button
                         className="app-shortcut"
                         key={a.id}
-                        onClick={() => navigate("Transactions", { app: a.id })}
+                        onClick={() => openTransactions(a)}
                       >
-                        <span className="app-icon">{a.name[0]}</span>
+                        <AppIcon name={a.name} />
                         <span>
                           {a.name}
                           <small>{transactionCount(a)}</small>
@@ -872,11 +883,10 @@ const payment = await response.json();`;
                   </h2>
                   <p>
                     {apps.some(a => a.appRef)
-                      ? "Choose Live or Sandbox on an app to view its keys, webhook and transactions. Payments keep their current routing."
-                      : "Select an app to view its transactions. Keys are shown once."}
+                      ? "Select an environment to view app details. Payment routing stays the same."
+                      : "Select an app to see its transactions. Open the actions menu to manage its key."}
                   </p>
                 </div>
-                <ShieldCheck />
               </div>}
               {apps.length === 0 && (
                 <div className="empty">
@@ -888,75 +898,33 @@ const payment = await response.json();`;
                 </div>
               )}
               {apps.map((a) => (
-                <section key={a.id} className="app-row">
-                  <div className="app-main">
-                    {!scope && <span className="app-icon" aria-hidden="true">{a.name[0]}</span>}
-                    <div className="app-title">
-                      {scope ? <h2>API key</h2> : (
-                        <button onClick={() => a.appRef && environment && environment === mode
-                          ? window.location.assign(dashboardPath(true, false, { ref: a.appRef, home: environment }))
-                          : navigate("Transactions", { app: a.id })}>
-                          {a.name}
-                          <ArrowUpRight />
-                        </button>
-                      )}
-                      <code>{a.key_prefix}••••••••</code>
-                    </div>
-                    <Status status={a.active ? "ACTIVE" : "REVOKED"} />
-                    {!scope && a.appRef && environment && environment === mode && (
-                      <EnvironmentSwitch fromList name={a.name} current={environment} scope={{ ref: a.appRef, home: environment }} />
-                    )}
-                    <div className="app-actions">
-                      {a.active && a.key_claimable && (
-                        <button className="primary" disabled={busy} onClick={() => claimSecret(a, "key")}>
-                          <Key /> Reveal key
-                        </button>
-                      )}
-                      {a.active && a.webhook_secret_claimable && (
-                        <button
-                          className="primary"
-                          disabled={busy}
-                          onClick={() => claimSecret(a, "webhook-secret")}
-                        >
-                          <ShieldCheck /> Reveal signing secret
-                        </button>
-                      )}
-                      <button
-                        className="secondary"
-                        disabled={!a.active}
-                        onClick={() => {
-                          setError("");
-                          setRevoking(a);
-                        }}
-                      >
-                        Revoke key
-                      </button>
-                      <button
-                        className="secondary danger"
-                        onClick={() => {
-                          setError("");
-                          setToast("");
-                          setConfirmation("");
-                          setDeleting(a);
-                        }}
-                      >
-                        <Trash size={16} /> Delete app
-                      </button>
-                    </div>
-                  </div>
-                  <div className="app-meta">
-                    <span>{transactionCount(a)}</span>
-                    <span>Created {when(a.created_at)}</span>
-                    {a.appRef === null && <span>Use a unique app name to match environments.</span>}
-                  </div>
-                  <AppTools
-                    app={a}
-                    onAllowlist={scope ? undefined : setAllowlistFor}
-                    onChange={load}
-                    onSecret={(key) => showSecret(a.name, key)}
-                    onError={setError}
-                  />
-                </section>
+                <AppRow
+                  key={a.id}
+                  app={a}
+                  focused={Boolean(scope)}
+                  modeLabel={modeLabel}
+                  environment={environment === mode ? environment : null}
+                  metadata={when(a.created_at)}
+                  transactionCount={transactionCount(a)}
+                  busy={busy}
+                  onOpen={() => openTransactions(a)}
+                  onRevoke={() => {
+                    setError("");
+                    setRevoking(a);
+                  }}
+                  onDelete={() => {
+                    setError("");
+                    setToast("");
+                    setConfirmation("");
+                    setDeleting(a);
+                  }}
+                  onClaim={(kind) => claimSecret(a, kind)}
+                  onAllowlist={setAllowlistFor}
+                  onChange={load}
+                  onSecret={(key) => showSecret(a.name, key)}
+                  onCopy={copy}
+                  api={api}
+                />
               ))}
             </section>
           )}
@@ -1199,7 +1167,7 @@ const payment = await response.json();`;
           ) : detail ? (
             <>
               <div className="detail-title">
-                <span>{money(detail.amount)} MMK</span>
+                <span>{money(detail.amount)} <small>MMK</small></span>
                 <Status status={detail.status} />
               </div>
               {[
@@ -1207,11 +1175,16 @@ const payment = await response.json();`;
                 ["Application", detail.app_name],
                 ["Payment ID", detail.id],
                 ["Created", when(detail.created_at) + " MMT"],
-                ["Description", detail.description || "—"],
+                ...(detail.description ? [["Description", detail.description]] : []),
               ].map(([label, value]) => (
                 <div key={label} className="setting-row">
                   <span>{label}</span>
-                  <strong>{value}</strong>
+                  {label === "Order ID" || label === "Payment ID" ? (
+                    <button className="reference-copy" title={"Copy " + label}
+                      aria-label={"Copy " + label} onClick={() => copy(value)}>
+                      <strong>{value}</strong><Copy />
+                    </button>
+                  ) : <strong>{value}</strong>}
                 </div>
               ))}
               {detail.qr && ["PENDING", "CREATING"].includes(detail.status) && (
@@ -1305,7 +1278,7 @@ const payment = await response.json();`;
             </>
           ) : (
             <form onSubmit={submit}>
-              <p>Enter a name for your application. Its new API key will appear once.</p>
+              <p>Create an app in <strong>{modeLabel}</strong>. Its API key will be shown once.</p>
               <Field>
                 <Label>Application name</Label>
                 <Input
@@ -1314,7 +1287,7 @@ const payment = await response.json();`;
                   maxLength={60}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Application name"
+                  placeholder="e.g. Online shop"
                 />
               </Field>
               <div className="action-row">

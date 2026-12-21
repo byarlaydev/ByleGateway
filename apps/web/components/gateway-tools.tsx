@@ -1,11 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { Disclosure, DisclosureButton, DisclosurePanel } from "@headlessui/react";
-import { CaretDown, ShieldCheck } from "@phosphor-icons/react";
-import { webhookHostname } from "./webhook-allowlist";
-import { Modal } from "./controls";
-import type { App, Payment } from "./models";
+import { ArrowClockwise } from "@phosphor-icons/react";
+import type { Payment } from "./models";
 async function request(path: string, method = "GET", body?: unknown) {
   const res = await fetch("/api/" + path, {
     method,
@@ -22,134 +19,6 @@ async function request(path: string, method = "GET", body?: unknown) {
     window.location.reload();
   if (!res.ok) throw new Error(data.message || "Request failed");
   return data;
-}
-export function AppTools({
-  app,
-  onAllowlist,
-  onChange,
-  onSecret,
-  onError,
-}: {
-  app: App;
-  onAllowlist?: (hostname: string) => void;
-  onChange: () => Promise<void>;
-  onSecret: (secret: string) => void;
-  onError: (message: string) => void;
-}) {
-  const [url, setUrl] = useState(app.webhook_url || ""),
-    [busy, setBusy] = useState(false),
-    [rotateOpen, setRotateOpen] = useState(false),
-    [saveError, setSaveError] = useState("");
-  useEffect(() => setUrl(app.webhook_url || ""), [app.webhook_url]);
-  async function rotate() {
-    setBusy(true);
-    try {
-      const data = await request(`admin/apps/${app.id}/rotate-key`, "POST");
-      setRotateOpen(false);
-      onSecret(data.key);
-      await onChange();
-    } catch (e) {
-      setRotateOpen(false);
-      onError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    setSaveError("");
-    setBusy(true);
-    try {
-      const data = await request(`admin/apps/${app.id}/webhook`, "POST", {
-        url: url.trim(),
-      });
-      if (data.secret) onSecret(data.secret);
-      await onChange();
-    } catch (e) {
-      setSaveError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Disclosure as="div" className="app-tools" defaultOpen={!onAllowlist}>
-      <DisclosureButton>
-        Keys &amp; webhooks <CaretDown />
-      </DisclosureButton>
-      <DisclosurePanel>
-        <button className="secondary" disabled={busy} onClick={() => setRotateOpen(true)}>
-          Rotate API key
-        </button>
-        <form onSubmit={save}>
-          <label>
-            Webhook URL
-            <input
-              aria-label={`Webhook URL for ${app.name}`}
-              type="url"
-              placeholder="https://your-app.com/webhooks/byle"
-              maxLength={2048}
-              value={url}
-              onChange={(e) => {
-                setSaveError("");
-                setUrl(e.target.value);
-              }}
-            />
-          </label>
-          <p>
-            Allow the hostname first, then save the full HTTPS URL to generate a signing secret.
-            Clear the URL to disable future notifications. Queued deliveries keep their original
-            destination and secret.
-          </p>
-          {onAllowlist && <button
-            type="button"
-            className="text-link"
-            disabled={busy}
-            onClick={() => {
-              setSaveError("");
-              onAllowlist(webhookHostname(url));
-            }}
-          >
-            <ShieldCheck /> Manage webhook allowlist
-          </button>}
-          {saveError && (
-            <p role="alert" className="form-error">
-              {saveError}
-            </p>
-          )}
-          <button className="secondary" disabled={busy || (!app.webhook_url && !url.trim())}>
-            {busy
-              ? "Saving…"
-              : !url.trim()
-                ? "Disable notifications"
-                : url.trim() === app.webhook_url
-                  ? "Rotate signing secret"
-                  : "Save webhook"}
-          </button>
-        </form>
-      </DisclosurePanel>
-      {rotateOpen && (
-        <Modal title="Rotate API key?" locked={busy} onClose={() => setRotateOpen(false)}>
-          <p>
-            Replacing the key for {app.name} will stop its current key working immediately. Payment
-            history will be kept.
-          </p>
-          <div className="action-row">
-            <button
-              className="secondary"
-              disabled={busy}
-              data-autofocus
-              onClick={() => setRotateOpen(false)}
-            >
-              Cancel
-            </button>
-            <button className="primary" disabled={busy} onClick={rotate}>
-              Rotate API key
-            </button>
-          </div>
-        </Modal>
-      )}
-    </Disclosure>
-  );
 }
 export function PaymentTimeline({
   payment,
@@ -194,16 +63,17 @@ export function PaymentTimeline({
   }
   return (
     <div className="timeline">
-      <h3>Payment timeline</h3>
-      {
-        <button className="secondary" onClick={() => load().catch((e) => onError(e.message))}>
-          Reload history
+      <div className="timeline-heading">
+        <h3>Payment timeline</h3>
+        <button className="icon-button" title="Reload history" aria-label="Reload history"
+          onClick={() => load().catch((e) => onError(e.message))}>
+          <ArrowClockwise />
         </button>
-      }
+      </div>
       {
         <>
           {data.events.length === 0 && (
-            <p>No recorded events. Older payments acquire events when reconciled.</p>
+            <p>No events recorded yet.</p>
           )}
           <ol>
             {data.events.map((e) => (
@@ -214,7 +84,12 @@ export function PaymentTimeline({
                     timeZone: "Asia/Yangon",
                   })}
                 </time>
-                <pre>{JSON.stringify(e.data, null, 2)}</pre>
+                {Object.keys(e.data ?? {}).length > 0 && (
+                  <details>
+                    <summary>Event details</summary>
+                    <pre>{JSON.stringify(e.data, null, 2)}</pre>
+                  </details>
+                )}
               </li>
             ))}
           </ol>

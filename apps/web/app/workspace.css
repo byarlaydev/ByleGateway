@@ -33,7 +33,6 @@
 .rate,
 .breakdown-list > *,
 .app-shortcut,
-.app-main,
 .app-meta {
   display: flex;
   align-items: center;
@@ -199,8 +198,8 @@
   font-size: 12px;
 }
 .fresh .icon-button {
-  width: 26px;
-  height: 24px;
+  width: 34px;
+  height: 32px;
 }
 .fresh svg {
   width: 15px;
@@ -217,7 +216,7 @@
 .filter span,
 .choice span,
 .order button,
-.app-cell span {
+.app-cell span:last-child {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -279,8 +278,28 @@
   gap: 20px;
 }
 .graph-card {
+  --muted: #dce6ff;
+  --paper: #2b50dc;
+  --blue: #90f4fc;
+  color: #fff;
+  background: linear-gradient(116deg, #1e43c7, #264fe1 58%, #3056de);
+  box-shadow: inset 0 1px 0 #ffffff26, 0 4px 12px -6px #17348944;
+  border-color: #2048cf;
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
+}
+.graph-engraving {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: min(55%, 340px);
+  height: 100px;
+  mask-image: linear-gradient(to right, transparent, #000 85%);
+  border-top-right-radius: var(--radius);
+  pointer-events: none;
+  z-index: -1;
 }
 .graph-heading {
   align-items: flex-start;
@@ -309,7 +328,17 @@
   letter-spacing: -0.025em;
 }
 .graph-heading .icon-button {
-  background: var(--bg);
+  color: white;
+  border: 1px solid #ffffff52;
+  background: #2446c9;
+  border-radius: 11px;
+}
+.graph-heading .icon-button:not(:disabled):hover {
+  color: #224add;
+  background: white;
+}
+.graph-card :focus-visible {
+  outline-color: white;
 }
 .activity {
   position: relative;
@@ -330,7 +359,7 @@
 .chart-line {
   position: absolute;
   width: 100%;
-  border-top: 1px dashed var(--line);
+  border-top: 1px dashed #e7f1ff36;
 }
 .chart-line span {
   position: absolute;
@@ -365,13 +394,13 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  border: 2.5px solid var(--blue);
+  border: 2px solid var(--blue);
 }
 .marker button:is(:focus, :hover)::before,
 .marker:last-child button::before {
-  box-shadow: 0 0 0 5px #294ee922;
+  box-shadow: 0 0 0 5px #b2fbff36;
   background: var(--blue);
-  border-color: var(--paper);
+  border-color: #fff;
 }
 .chart-tip {
   position: absolute;
@@ -381,7 +410,7 @@
   text-align: left;
   font-size: 11px;
   color: #d9e0fa;
-  background: var(--ink);
+  background: #0e2056;
   padding: 10px 12px;
   border-radius: 9px;
   z-index: 3;
@@ -445,7 +474,7 @@
   min-height: 42px;
   text-align: left;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   border-top: 1px solid #edf0f6;
   padding-right: 16px;
@@ -483,7 +512,7 @@
   transform: translateY(44%);
   height: 150%;
   width: 100%;
-  opacity: 0.8;
+  opacity: 0.28;
   z-index: -1;
   mask-image: linear-gradient(transparent 18%, black);
 }
@@ -500,7 +529,7 @@
   font-size: 16px;
 }
 .empty > svg,
-.chart-empty > svg {
+.chart-empty > svg:not(.weave) {
   height: 30px;
   width: 30px;
   color: var(--blue);
@@ -526,6 +555,7 @@
   margin-top: 4px;
 }
 .transactions.panel {
+  container-type: inline-size;
   padding: 0;
   overflow: hidden;
 }
@@ -610,10 +640,10 @@ td {
 }
 th {
   color: var(--muted);
-  background: #f9fafc;
+  background: #f6f8fc;
   padding-block: 11px;
-  font-size: 12px;
-  font-weight: 580;
+  font-size: 12.5px;
+  font-weight: 620;
 }
 th:first-child,
 td:first-child {
@@ -648,7 +678,7 @@ tbody tr:is(:hover, :focus-within) {
   background: #f7f9ff;
 }
 .order button,
-.app-cell span {
+.app-cell span:last-child {
   text-align: left;
   display: block;
   max-width: 100%;
@@ -697,6 +727,9 @@ tr:hover .order button {
   font-weight: 670;
   overflow-wrap: anywhere;
 }
+.app-shortcut > span:nth-child(2) {
+  min-width: 0;
+}
 .app-shortcut svg {
   margin-left: auto;
   flex: none;
@@ -713,15 +746,59 @@ tr:hover .order button {
   color: var(--blue);
   font: 780 17px var(--title);
 }
-.app-shortcut:nth-child(3n) .app-icon,
-.app-row:nth-child(3n) .app-icon {
-  --ice: #dff7ef;
-  --blue: #00775e;
+.app-icon[data-tone="1"] {
+  background: #e2f6f2;
+  color: #006c5a;
 }
-.app-shortcut:nth-child(3n + 1) .app-icon,
-.app-row:nth-child(3n + 1) .app-icon {
-  --ice: #f3eaff;
-  --blue: #7b47b7;
+.app-icon[data-tone="2"] {
+  background: #f2ecff;
+  color: #6a3ec4;
+}
+.app-icon[data-tone="3"] {
+  background: #ffefe8;
+  color: #a84c1a;
+}
+.app-icon[data-tone="4"] {
+  background: #e1f3ff;
+  color: #0a638e;
+}
+.app-cell > div {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.app-cell .app-icon {
+  width: 27px;
+  height: 27px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+@container (max-width: 865px) {
+  .app-cell .app-icon {
+    display: none;
+  }
+  .table-tools {
+    width: 100%;
+  }
+  .table-tools .search {
+    max-width: none;
+  }
+}
+.app-workspace .app-cell,
+.app-workspace th:nth-child(2) {
+  display: none;
+}
+@media (min-width: 701px) {
+  .app-workspace th:first-child,
+  .app-workspace td:first-child {
+    width: auto;
+  }
+  .app-workspace th:nth-child(3) {
+    width: 19%;
+  }
+  .app-workspace th:nth-child(4) {
+    width: 21%;
+  }
 }
 @media (max-width: 1180px) {
   .workspace {
@@ -778,12 +855,6 @@ tr:hover .order button {
   }
 }
 @media (max-width: 800px) {
-  .table-tools {
-    width: 100%;
-  }
-  .search {
-    max-width: none;
-  }
   .metrics,
   .lower {
     grid-template-columns: 1fr;
@@ -875,6 +946,14 @@ tr:hover .order button {
     width: 100%;
     gap: 8px;
   }
+  .page-heading:has(> .secondary) > div:first-child {
+    flex: 1;
+  }
+  .page-heading > .secondary {
+    font-size: 12px;
+    padding-inline: 10px;
+    gap: 5px;
+  }
   .filter {
     padding: 0 10px;
     font-size: 12px;
@@ -897,11 +976,17 @@ tr:hover .order button {
   .totals dd {
     font-size: 17px;
   }
+  .totals div:nth-child(even) {
+    padding-left: 14px;
+  }
   .graph-heading strong {
     font-size: 28px;
   }
+  .graph-engraving {
+    height: 78px;
+  }
   .activity {
-    font-size: 10.5px;
+    font-size: 11px;
     min-height: 122px;
     margin-left: 34px;
     margin-right: 10px;
@@ -1008,8 +1093,12 @@ tr:hover .order button {
     grid-area: app;
     font-size: 12px;
   }
+  .app-workspace tbody tr {
+    grid-template-areas: "id amount" "date status";
+  }
   td.amount {
     grid-area: amount;
+    max-width: 42vw;
     font-size: 14px;
   }
   td.state {
@@ -1018,12 +1107,13 @@ tr:hover .order button {
   }
   td.date {
     grid-area: date;
-    font-size: 11px;
+    font-size: 12px;
   }
   td.go {
     display: none;
   }
   .table-footer {
+    flex-wrap: wrap;
     padding: 12px 16px;
     gap: 5px;
   }

@@ -68,6 +68,35 @@
 .detail-title {
   font-size: 27px;
   margin: 16px 0 20px;
+  padding: 20px;
+  border-radius: 14px;
+  background: linear-gradient(105deg, #eef3ff, #f5f8ff);
+  flex-wrap: wrap;
+}
+.detail-title small {
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+.reference-copy {
+  max-width: 66%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  text-align: right;
+}
+.reference-copy svg {
+  color: var(--blue);
+  width: 16px;
+  height: 16px;
+}
+.setting-row .reference-copy strong {
+  max-width: none;
+  min-width: 0;
+}
+.drawer .setting-row {
+  align-items: center;
+  min-height: 52px;
 }
 .detail-title .badge {
   font-family: "DM Sans Variable", sans-serif;
@@ -165,94 +194,216 @@
 .setup-note p {
   color: #344573;
 }
-.app-main {
-  gap: 14px;
-  flex-wrap: wrap;
-}
-.app-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 .confirmation-label {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.app-title {
-  margin-right: auto;
-  overflow-wrap: anywhere;
-}
-.app-title button {
-  font: 740 16px var(--title);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  letter-spacing: -0.02em;
-  text-align: left;
-}
-.app-title svg {
-  color: var(--muted);
-  width: 14px;
-}
-.app-title button:hover {
-  color: var(--blue);
-}
 .app-row {
-  padding: 22px 0;
+  padding: 22px 0 14px;
   border-top: 1px solid var(--line);
 }
 .app-row:last-child {
   padding-bottom: 0;
 }
-.app-meta {
-  margin: 8px 0 8px 52px;
-  gap: 18px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  color: var(--muted);
+.app-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 6px 14px;
+  align-items: center;
 }
-.app-tools {
-  margin-left: 52px;
+.app-main .app-icon {
+  grid-row: 1 / 3;
+  align-self: start;
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
 }
-.app-tools > button {
-  color: #2147cf;
-  font-size: 14px;
-  font-weight: 640;
+.app-main .app-icon svg {
+  width: 22px;
+  height: 22px;
+}
+.app-title,
+.app-claims,
+.webhook-actions,
+.webhook-heading,
+.webhook-heading h3 {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.app-title {
+  grid-area: 1 / 2;
+}
+.app-title button {
+  font: 770 17px var(--title);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  letter-spacing: -0.025em;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.app-title svg {
+  color: var(--muted);
+  width: 15px;
+}
+.app-title button:hover,
+.app-meta button:hover,
+.app-origin:hover,
+.reference-copy:hover {
+  color: var(--blue);
+}
+.app-meta {
+  grid-area: 2 / 2;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.app-meta code {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.app-meta button {
+  font-weight: 600;
+}
+.app-meta button:hover {
+  text-decoration: underline;
+}
+.app-main .environment-switch {
+  grid-area: 1 / 3 / 3;
+}
+.app-menu {
+  grid-area: 1 / 4 / 3;
+  border: 1px solid var(--line);
+  width: 40px;
+  height: 40px;
+  color: var(--ink);
+  border-radius: 11px;
+}
+.app-menu[data-open] {
+  color: var(--blue);
+  background: var(--ice);
+  border-color: #c2cef8;
+}
+.app-menu svg {
+  width: 23px;
+  height: 23px;
+}
+.app-options button {
+  display: flex;
+  width: 100%;
+  padding: 11px 13px;
+  align-items: center;
+  gap: 10px;
+  border-radius: 8px;
+  font-weight: 580;
+}
+.app-options button[data-focus] {
+  background: var(--ice);
+  color: var(--blue);
+}
+.app-options .danger[data-focus] {
+  background: #fff1f3;
+  color: var(--danger);
+}
+.app-row > p,
+.app-claims {
+  margin: 12px 0 0 58px;
+}
+.app-tools {
+  margin: 6px 0 0 58px;
+}
+.app-tools > button {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
   min-height: 36px;
+  gap: 8px;
+  font-weight: 630;
+  font-size: 13px;
+  color: var(--blue);
 }
-.app-tools > button svg {
+.app-tools > button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-weight: 480;
+}
+.app-tools > button svg:last-child {
   width: 14px;
-  height: 14px;
 }
-.app-tools > button[data-open] svg {
+.app-tools > button[data-open] svg:last-child {
   transform: rotate(180deg);
 }
-.app-tools > div {
-  background: var(--bg);
-  padding: 20px;
-  border-radius: 12px;
-  margin-top: 8px;
+.webhook-editor {
   display: grid;
-  gap: 18px;
   grid-template-columns: minmax(0, 1fr);
-  justify-items: start;
-}
-.app-tools form {
-  display: grid;
+  margin-top: 20px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
   gap: 10px;
-  justify-items: start;
-  width: 100%;
-  grid-template-columns: minmax(0, 1fr);
 }
-.app-tools label {
-  width: 100%;
+.app-tools .webhook-editor {
+  background: var(--bg);
+  padding: 18px;
+  border-radius: 12px;
+  margin-block: 8px;
+  border: none;
 }
-.app-tools p {
-  max-width: 78ch;
+.app-tools .webhook-heading {
+  display: none;
+}
+.webhook-heading {
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.webhook-heading h3 {
+  font-size: 18px;
+  gap: 9px;
+}
+.webhook-heading svg {
+  color: var(--blue);
+  width: 22px;
+  height: 22px;
+}
+.webhook-heading span,
+.webhook-editor p {
   font-size: 13px;
+  color: var(--muted);
+}
+.endpoint-input {
+  display: block;
+  margin-top: 7px;
+  position: relative;
+}
+.endpoint-input input:not([type="checkbox"]) {
+  padding-right: 46px;
+}
+.endpoint-input button {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+}
+.endpoint-preview {
+  display: block;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.webhook-actions {
+  gap: 8px 14px;
+  margin-top: 4px;
+}
+.webhook-actions .text-link {
+  min-height: 40px;
+  font-size: 13px;
+}
+.webhook-actions .danger {
+  margin-left: auto;
 }
 .integration-grid {
   display: grid;
@@ -381,6 +532,25 @@ pre {
 .timeline {
   margin-top: 12px;
 }
+.timeline-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-bottom: 6px;
+}
+.timeline p {
+  font-size: 13px;
+}
+.timeline summary {
+  color: var(--blue);
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  margin-top: 8px;
+}
 .timeline .secondary {
   margin: 14px 0;
 }
@@ -458,26 +628,59 @@ pre {
     padding: 14px;
   }
   .app-main {
-    gap: 10px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 12px 10px;
+  }
+  .app-main .app-icon {
+    grid-row: 1;
+    align-self: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
   }
   .app-title {
-    width: calc(100% - 55px);
+    gap: 5px 8px;
   }
-  .app-main .badge {
-    margin-right: auto;
+  .app-title button {
+    font-size: 16px;
   }
-  .app-actions {
-    width: 100%;
+  .app-menu {
+    grid-area: 1 / 3;
+    width: 42px;
+    height: 42px;
   }
-  .app-actions button {
-    flex: 1 0 auto;
+  .app-meta {
+    grid-area: 2 / 1 / auto / -1;
+    gap: 4px 12px;
+    font-size: 12px;
   }
-  .app-row .app-meta,
-  .app-tools {
+  .app-meta code {
+    flex-basis: 100%;
+    font-size: 13px;
+  }
+  .app-main .environment-switch {
+    grid-area: 3 / 1 / auto / -1;
+  }
+  .app-main .environment-switch > * {
+    flex: 1;
+  }
+  .app-tools,
+  .app-claims,
+  .app-row > p,
+  .webhook-actions .danger {
     margin-left: 0;
   }
-  .app-row .app-meta {
-    gap: 7px;
+  .app-tools > button {
+    min-height: 44px;
+  }
+  .webhook-actions {
+    gap: 6px 10px;
+  }
+  .webhook-actions .text-link {
+    min-height: 42px;
+  }
+  .app-tools .webhook-editor {
+    padding: 12px;
   }
   .card-heading {
     flex-wrap: wrap;
@@ -499,12 +702,23 @@ pre {
   .drawer .modal {
     border-radius: 0;
   }
+  .detail-title {
+    padding: 15px;
+    font-size: 23px;
+  }
+  .drawer .setting-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .drawer .reference-copy {
+    max-width: 100%;
+  }
+  .reference-copy strong {
+    text-align: left;
+  }
   .action-row button {
     flex: 1;
     min-width: 110px;
-  }
-  .app-tools > div {
-    padding: 15px;
   }
 }
 
@@ -655,11 +869,23 @@ pre {
   width: 54px;
   height: 54px;
   font-size: 23px;
-  border: 1px solid #d8e1ff;
+  box-shadow: inset 0 0 0 1px #17234a0c;
   border-radius: 16px;
 }
+.app-identity > div {
+  min-width: 0;
+}
+.app-origin svg {
+  width: 15px;
+  height: 15px;
+}
 .app-origin {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  text-align: left;
+  max-width: 100%;
+  gap: 8px;
+  min-height: 30px;
   margin-top: 4px;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -677,6 +903,7 @@ pre {
   font-weight: 650;
   min-height: 46px;
   color: var(--muted);
+  transition: color 0.14s;
   border-bottom: 3px solid transparent;
   margin-bottom: -1px;
 }
@@ -691,29 +918,6 @@ pre {
   padding-top: 0;
   border: 0;
 }
-.app-workspace .app-tools,
-.app-workspace .app-meta {
-  margin-left: 0;
-}
-.app-workspace .app-title code {
-  display: inline-block;
-  margin-top: 6px;
-}
-.app-workspace .app-tools {
-  border-top: 1px solid var(--line);
-  padding-top: 12px;
-  margin-top: 18px;
-}
-.app-workspace .app-tools > div {
-  padding: 10px 0 0;
-  background: var(--paper);
-}
-.app-workspace .app-tools form {
-  max-width: 680px;
-}
-.app-workspace .app-tools form input {
-  background: var(--bg);
-}
 .app-workspace .page-heading .fresh {
   margin-top: 0;
 }
@@ -727,6 +931,15 @@ pre {
   .app-header .text-link {
     gap: 4px;
     font-size: 13px;
+  }
+  .app-workspace .page-heading {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+  }
+  .app-workspace .page-heading .filters {
+    justify-self: end;
+    width: min(100%, 158px);
   }
   .app-identity {
     flex-wrap: wrap;
@@ -764,18 +977,12 @@ pre {
     font-size: 13px;
     gap: 4px;
   }
-  .app-workspace .app-title {
-    width: auto;
-  }
 }
 @media (max-width: 370px) {
+  .app-workspace .fresh {
+    font-size: 11px;
+  }
   .app-sections svg {
     display: none;
-  }
-  .app-main .environment-switch {
-    font-size: 12px;
-  }
-  .app-main .environment-switch > * {
-    padding-inline: 8px;
   }
 }

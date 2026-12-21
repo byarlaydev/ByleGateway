@@ -4,6 +4,7 @@
 // needs a test-only backchannel to the local Live web server. Never use real credentials.
 // Repeat with SSO_START_LIVE=1 and a fresh TOTP window to start and sign out on Live.
 // Seed Example Shop in both DBs, plus Live Only and Sandbox Only in their own DBs.
+// Use <mode>-fixture-order in Example Shop and <mode>-other in the other app.
 // Set SSO_WIDTH=390 or 320 for mobile. SSO_CAPTURE=1 saves synthetic fixture screenshots.
 const assert = require("node:assert/strict");
 const { resolve } = require("node:path");
@@ -144,6 +145,8 @@ async function verify(browser) {
   await switchTo(peer);
   await appView(peer, "keys");
   await checkLayout("app-detail");
+  phase = "App actions and webhook confirmations";
+  await require("./app-controls.cjs")(page, appName);
 
   phase = "separate host-only cookies";
   const all = await context.cookies();
@@ -157,6 +160,35 @@ async function verify(browser) {
   }
 
   await sections.getByRole("button", { name: "Transactions", exact: true }).click();
+  await appView(peer, "transactions");
+  await checkLayout("app-transactions");
+
+  phase = "search scoped transactions";
+  const search = page.getByLabel("Search transactions", { exact: true });
+  // The other app has this order. It must never match in Example Shop.
+  await search.fill(mode(peer) + "-other");
+  await button("Clear filters").waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 0);
+  await checkLayout();
+
+  phase = "reset scoped transaction filters";
+  await button("Clear filters").click();
+  await appView(peer, "transactions");
+  assert.equal(await search.inputValue(), "");
+
+  phase = "open scoped transaction details";
+  const order = mode(peer) + "-fixture-order";
+  await button("View " + order).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText(order, { exact: true }).waitFor();
+  await dialog.getByText(appName, { exact: true }).waitFor();
+  await checkLayout("app-transaction-detail");
+  assert.ok(await dialog.locator(".modal").evaluate(panel => panel.scrollWidth <= panel.clientWidth),
+    "Unexpected horizontal scrolling in transaction details");
+
+  phase = "close scoped transaction details";
+  await dialog.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
   await appView(peer, "transactions");
   await switchTo(home);
   await appView(home, "transactions");
@@ -185,6 +217,24 @@ async function verify(browser) {
   await back.click();
   await appList();
   assert.equal(passwordPosts, 2); // One password check and one second factor.
+  phase = "preserve overview filters in full transaction history";
+  await page.goto("https://" + home + "/");
+  await button("Filter application").click();
+  await page.getByRole("option", { name: appName, exact: true }).click();
+  await button("Date range").click();
+  await page.getByRole("option", { name: "Last 7 days", exact: true }).click();
+  await button("Filter status").click();
+  await page.getByRole("option", { name: "Successful", exact: true }).click();
+  await search.fill("fixture-order");
+  await button("View all transactions").click();
+  await page.getByRole("heading", { name: "Transactions", exact: true }).waitFor();
+  await button("View " + mode(home) + "-fixture-order").waitFor();
+  assert.equal(await search.inputValue(), "fixture-order");
+  assert.equal(await button("Filter application").innerText(), appName);
+  assert.equal(await button("Date range").innerText(), "Last 7 days");
+  assert.equal(await button("Filter status").innerText(), "Successful");
+  await checkLayout();
+
   phase = "global sign-out";
   if (await button("Open navigation").isVisible()) await button("Open navigation").click();
   await button("Sign out").click();
@@ -197,7 +247,7 @@ async function verify(browser) {
     assert.equal(res.status(), 200);
     assert.equal((await res.json()).authenticated, false);
   }
-  console.log("PASS", label(home), width, "one login and MFA, app keys and webhooks, scoped transactions, reload, missing peer, host-only cookies, shared logout and replay rejection");
+  console.log("PASS", label(home), width, "one login and MFA, app keys, safe webhook and app confirmations, retained filters, scoped transaction search, reset and details, reload, missing peer, host-only cookies, shared logout and replay rejection");
 }
 
 async function main() {
