@@ -9,12 +9,14 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ view?: string | string[] }>;
 }) {
-  const transactions = (await searchParams).view === "transactions";
+  const { view } = await searchParams;
+  const transactions = view === "transactions";
+  const keys = view === "keys";
   let active = false;
   try {
     active = await authenticated((await cookies()).get(sessionCookie)?.value);
   } catch {}
-  if (active) redirect(dashboardPath(transactions));
+  if (active) redirect(dashboardPath(transactions, keys));
   const environment = environmentForHost((await headers()).get("host"));
-  return <Login environment={environment} transactions={transactions} />;
+  return <Login environment={environment} transactions={transactions} keys={keys} />;
 }

@@ -44,6 +44,15 @@ export async function tick(deliver: typeof sendWebhook = sendWebhook) {
   );
 }
 export function startWorker() {
+  // A failed cleanup must never interrupt payment reconciliation.
+  const clearExpiredKeys = () => {
+    void db.query(
+      "UPDATE apps SET mcp_sealed_key=NULL WHERE mcp_sealed_key IS NOT NULL AND created_at<=now()-interval '1 hour'",
+    ).catch(() => console.error("Expired key cleanup failed"));
+  };
+  const cleanup = setInterval(clearExpiredKeys, 60000);
+  cleanup.unref();
+  clearExpiredKeys();
   let running = false;
   const run = async () => {
     if (running) return;
@@ -59,5 +68,8 @@ export function startWorker() {
   const timer = setInterval(run, 10000);
   timer.unref();
   void run();
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+    clearInterval(cleanup);
+  };
 }

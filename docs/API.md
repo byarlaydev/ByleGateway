@@ -46,6 +46,10 @@ The Next.js checkout is `/checkout/:token`, polling through `/api/checkout/:toke
 | POST   | `/admin/apps/:id/rotate-key`   | Immediately invalidate old key, activate replacement on same app; return one-time key                     |
 | DELETE | `/admin/apps/:id`              | Owner only. Send `{ "name": "Byle Store" }` with the exact app name. Returns `{ "deleted": true }`. |
 | DELETE | `/admin/apps/:id/key`          | Revoke app key without deleting history                                                                   |
+| GET    | `/admin/mcp-tokens`            | List active app creation token prefixes, IDs and timestamps |
+| POST   | `/admin/mcp-tokens`            | Issue one 30-day creation token, returned once |
+| DELETE | `/admin/mcp-tokens/:id`        | Revoke access for this token |
+| POST   | `/admin/apps/:id/claim-key`    | Collect an MCP-generated key once, within one hour. Returns 409 if unavailable |
 | GET    | `/admin/webhook-hosts`         | List allowed webhook hostnames and their sources in this environment                                     |
 | POST   | `/admin/webhook-hosts`         | Add a public hostname with `{ "hostname": "hooks.example.com" }`                                           |
 | DELETE | `/admin/webhook-hosts`         | Remove a dashboard entry with the same JSON body                                                          |
@@ -53,6 +57,8 @@ The Next.js checkout is `/checkout/:token`, polling through `/api/checkout/:toke
 | POST   | `/admin/payments/:id/refresh`  | Owner reconciliation                                                                                      |
 | GET    | `/admin/payments/:id/events`   | Latest 200 timeline events and all delivery summaries                                                     |
 | POST   | `/admin/deliveries/:id/resend` | Requeue original event with original destination/secret; 409 while leased                                 |
+
+The dashboard proxy exposes the token and claim routes to signed-in owners. The private [MCP app creation endpoint](INTEGRATION.md#create-apps-with-mcp) accepts only a dedicated bearer credential. Its server-to-server calls to `/admin/mcp/access` and `/admin/mcp/applications` require additional internal authorization and are excluded from the browser proxy.
 
 All three `/admin/webhook-hosts` methods return the current list, for example `{"hosts":[{"hostname":"hooks.example.com","source":"dashboard"}]}`. Entries with source `environment` come from `WEBHOOK_ALLOWED_HOSTS` and are read-only. Use an exact, publicly resolvable hostname without a scheme, port, path or wildcard. Changes apply to all apps in the current environment at URL save and on each delivery attempt, including retries. Removing a host preserves configured URLs and secrets. Owner routes require the owner token. The dashboard proxy also requires a same-origin browser request for mutations.
 

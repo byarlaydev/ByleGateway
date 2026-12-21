@@ -42,6 +42,34 @@ The endpoint accepts MCP POSTs with a 32 KiB body limit and returns HTTP 405 on 
 
 For a custom single-origin HTTPS deployment, pass `MCP_PUBLIC_ORIGIN` to the web container as the exact dashboard origin without a trailing slash. Preserve Host and forward `/mcp` to Next.js. For custom split deployments also update `gatewayApiOrigin` in `apps/web/lib/integration-prompt.ts` for the public API host. The built-in Byle environments need no new configuration.
 
+## Create apps with MCP
+
+Keep the public documentation connection. For app creation, sign in to the [Sandbox dashboard](https://gateway.byle.me) or [Live dashboard](https://live-gateway.byle.me). Under **Integration → Create apps with MCP**, select **Create MCP token**. Store the one-time value in the environment that starts your client as `BYLE_MCP_TOKEN`. Keep it out of prompts, arguments, URLs, shell history and source control.
+
+For [Codex](https://developers.openai.com/codex/mcp/), register the private connection and restart your session.
+
+```sh
+codex mcp add byle-apps --url https://gateway.byle.me/mcp/apps --bearer-token-env-var BYLE_MCP_TOKEN
+```
+
+For Live use `https://live-gateway.byle.me/mcp/apps` and a Live token. If using both, set distinct connection names and token variables. Clients must send the token as a bearer credential on every request. Dashboard cookies and payment keys cannot authorize MCP calls.
+
+Ask your agent to create a new app by name in the chosen environment. The only private tool is `byle_create_application`. A synthetic call uses these arguments.
+
+```json
+{
+  "name": "Example Store",
+  "environment": "sandbox",
+  "idempotencyKey": "d58e5567-bb59-45e0-b929-da24e34a07e0"
+}
+```
+
+Generate a fresh UUID for each new app. On a timeout, replay exactly the same arguments with the same token. A name conflict or reused request ID with changed details requires checking **API keys**. Each token allows up to 20 new apps in 24 hours. A retry of a successful request does not use that allowance.
+
+The response contains the app ID, name, key prefix, environment, whether the key is available, and a dashboard link. Follow that link and choose **Reveal key** within one hour. Save the key to your backend as `GATEWAY_KEY`. After collection or expiry use **Keys & webhooks → Rotate API key** only if you need a replacement. Rotation immediately invalidates the previous key.
+
+Tokens expire after 30 days. Choose **Revoke token** under **Integration** to stop further MCP access. Existing apps and their payment keys stay active. The private tool cannot read secrets, manage existing apps or access payments.
+
 ## 1. Register and protect your key
 
 Connect to the owner dashboard, add an application, and copy its one-time API key. Keep it in your app backend’s secret store:

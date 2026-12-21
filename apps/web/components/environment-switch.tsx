@@ -4,9 +4,11 @@ import { dashboardPath, gateways, type Environment } from "../lib/workspace";
 export function EnvironmentSwitch({
   current,
   transactions,
+  keys = false,
 }: {
   current: Environment;
   transactions: boolean;
+  keys?: boolean;
 }) {
   return (
     <nav className="environment-switch" aria-label="Gateway environment">
@@ -20,7 +22,7 @@ export function EnvironmentSwitch({
         ) : (
           <a
             key={mode}
-            href={`https://${host}${dashboardPath(transactions)}`}
+            href={`https://${host}${dashboardPath(transactions, keys)}`}
             referrerPolicy="no-referrer"
             title={`Open the ${label} dashboard`}
           >

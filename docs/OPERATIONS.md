@@ -1,5 +1,11 @@
 # Operations and deployment
 
+## Private MCP
+
+Run the normal migration before upgrading the services. Version 7 creates `mcp_tokens` and adds three nullable columns to `apps` for token attribution, retry detection and one-time key collection. Existing apps keep their current keys. The API needs the existing `WEBHOOK_ENCRYPTION_KEY` and configured payment environment. Keep the worker running to clear expired encrypted copies. The API enforces the one-hour deadline even if the worker is offline.
+
+Route `/mcp/apps` to Next.js over HTTPS, forward the Authorization header and exclude it from logs. Keep the internal API off the public network and redact `X-Byle-MCP-Token` on internal requests. The public `/mcp` endpoint remains read-only. Audit entries cover token issuance and revocation, app creation with token ID, and key collection. Token revocation takes effect on subsequent requests without restarting either service.
+
 ## Application deletion
 
 Apply migration 5 before starting the updated API. It adds a nullable `apps.deleted_at` column. Existing apps stay enabled or revoked as configured. A deleted app keeps its ID and display name so payments remain identifiable. Use **API keys → Revoke key** when temporary suspension is enough.
@@ -90,7 +96,7 @@ Keep logs private. Never log API keys, Authorization headers, cookies, secrets, 
 
 ## Backups and restoration
 
-Back up PostgreSQL and the encryption key separately. App API keys are hashed and cannot be recovered; encrypted webhook secrets need the same encryption key after restoration. Protect database backups because they include payment history and private checkout links. Use encrypted offsite storage with a retention policy; a local Docker volume alone is not a backup.
+Back up PostgreSQL and the encryption key separately. The service stores hashes of API keys and MCP tokens. An MCP-created key also has an encrypted copy until collection or cleanup. Revoke, rotate and delete operations clear that copy. Protect backups that may contain pending keys. After restoring, review token revocations and rotate affected keys. The encryption key also protects webhook secrets. Protect database backups because they include payment history and private checkout links. Use encrypted offsite storage with a retention policy; a local Docker volume alone is not a backup.
 
 Example production dump (store the result securely):
 

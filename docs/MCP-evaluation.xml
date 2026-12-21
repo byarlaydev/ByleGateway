@@ -40,4 +40,8 @@
     <question>A customer returns after the display window closes. The backend still sees a pending payment, and our webhook was enabled after creation. Compare the checkout guidance, payment example and notification rules. Which route can reconcile this payment with the provider without issuing a new order? Return only the HTTP method and path template with :id as the placeholder.</question>
     <answer>POST /v1/payments/:id/refresh</answer>
   </qa_pair>
+  <qa_pair>
+    <question>Read the setup guide and check the webhook guide for the dashboard that owns application secrets. A private MCP client registered an app and received its key prefix. Where can the owner collect the full key before its one-hour deadline? Return the two menu labels separated by an arrow.</question>
+    <answer>API keys → Reveal key</answer>
+  </qa_pair>
 </evaluation>

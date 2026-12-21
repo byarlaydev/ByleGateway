@@ -13,8 +13,8 @@ export function environmentForHost(host: string | null): Environment | null {
 }
 
 // Only carry the public view name through login and environment changes.
-export function dashboardPath(transactions: boolean) {
-  return transactions ? "/?view=transactions" : "/";
+export function dashboardPath(transactions: boolean, keys = false) {
+  return transactions ? "/?view=transactions" : keys ? "/?view=keys" : "/";
 }
 
 export const historyDays = "365";

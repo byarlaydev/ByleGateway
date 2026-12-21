@@ -42,6 +42,7 @@ import {
 import { AppTools, AuditLog, MfaSettings, PaymentTimeline, SetupChecklist } from "./gateway-tools";
 import { gatewayApiOrigin, integrationGuide, integrationPrompt } from "../lib/integration-prompt";
 import { McpSetup } from "./mcp-setup";
+import { McpApps } from "./mcp-apps";
 import { WebhookAllowlist } from "./webhook-allowlist";
 import { EnvironmentSwitch } from "./environment-switch";
 import {
@@ -104,13 +105,13 @@ async function api(path: string, method = "GET", body?: unknown) {
   return data;
 }
 
-type Secret = { key: string; app: string };
+type Secret = { key: string; app: string; mcpExpiresAt?: string };
 export default function Dashboard({
   now,
   initialPage,
 }: {
   now: number;
-  initialPage: "Overview" | "Transactions";
+  initialPage: "Overview" | "Transactions" | "API keys";
 }) {
   const [page, setPage] = useState<string>(initialPage);
   const [drawer, openDrawer] = useState(false);
@@ -126,6 +127,7 @@ export default function Dashboard({
   const [detail, setDetail] = useState<Payment | null>(null);
   const [secret, setSecret] = useState<Secret | null>(null);
   const [saved, setSaved] = useState(false);
+  const [showToken, setShowToken] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
@@ -140,6 +142,7 @@ export default function Dashboard({
   const searchRef = useRef<HTMLInputElement>(null);
   const hasDialog = Boolean(adding || detail || secret || revoking || deleting);
   const overview = page === "Overview";
+  const keys = page === "API keys";
   const reporting = overview || page === "Transactions" || page === "Needs attention";
   const reportQuery = new URLSearchParams({
     days: range,
@@ -180,7 +183,7 @@ export default function Dashboard({
       clearInterval(refresh);
       loadId.current++;
     };
-  }, [load]);
+  }, [load, keys]);
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (
@@ -215,7 +218,7 @@ export default function Dashboard({
   }, [secret, saved]);
 
   function navigate(label: string, filters?: { app?: string; days?: string; status?: string }) {
-    const path = dashboardPath(label === "Transactions");
+    const path = dashboardPath(label === "Transactions", label === "API keys");
     if (window.location.pathname + window.location.search !== path)
       window.history.replaceState(null, "", path);
     setPage(label);
@@ -228,8 +231,9 @@ export default function Dashboard({
     setAppFilter(filters?.app ?? "all");
     window.scrollTo(0, 0);
   }
-  function showSecret(app: string, key: string) {
-    setSecret({ app, key });
+  function showSecret(app: string, key: string, mcpExpiresAt?: string) {
+    setSecret({ app, key, mcpExpiresAt });
+    setShowToken(false);
     setSaved(false);
     setAdding(false);
     setName("");
@@ -273,6 +277,16 @@ export default function Dashboard({
       const app = await api("admin/apps", "POST", { name: name.trim() });
       showSecret(app.name, app.key);
       await load();
+    });
+  }
+  function claimKey(app: App) {
+    void action(async () => {
+      try {
+        const result = await api("admin/apps/" + app.id + "/claim-key", "POST", {});
+        showSecret(app.name, result.key);
+      } finally {
+        await load();
+      }
     });
   }
   function removeApp(e: React.FormEvent) {
@@ -440,7 +454,7 @@ const payment = await response.json();`;
           </div>
           <div className="top-actions">
             {environment && environment === mode ? (
-              <EnvironmentSwitch current={environment} transactions={page === "Transactions"} />
+              <EnvironmentSwitch current={environment} transactions={page === "Transactions"} keys={keys} />
             ) : (
               <span className={"badge " + (mode === "live" ? "green" : "yellow")}>
                 <i />
@@ -833,6 +847,11 @@ const payment = await response.json();`;
                     </div>
                     <Status status={a.active ? "ACTIVE" : "REVOKED"} />
                     <div className="app-actions">
+                      {a.active && a.key_claimable && (
+                        <button className="primary" disabled={busy} onClick={() => claimKey(a)}>
+                          <Key /> Reveal key
+                        </button>
+                      )}
                       <button
                         className="secondary"
                         disabled={!a.active}
@@ -874,6 +893,13 @@ const payment = await response.json();`;
           {page === "Integration" && (
             <section className="integration-grid">
               <McpSetup origin={gatewayOrigin} copy={copy} />
+              <McpApps
+                origin={gatewayOrigin}
+                environment={environment ? gateways[environment].label : modeLabel}
+                copy={copy}
+                api={api}
+                onToken={(token, expiresAt) => showSecret("MCP", token, expiresAt)}
+              />
               <div className="panel guide agent-prompt">
                 <div className="card-heading">
                   <div>
@@ -1022,7 +1048,7 @@ const payment = await response.json();`;
         <Modal
           title={
             secret
-              ? "Save your secret"
+              ? secret.mcpExpiresAt ? "Save your MCP token" : "Save your secret"
               : detail
                 ? "Transaction details"
                 : revoking
@@ -1039,30 +1065,50 @@ const payment = await response.json();`;
         >
           {secret ? (
             <>
-              <p>
-                Save the {secret.key.startsWith("whsec_") ? "webhook signing secret" : "API key"}{" "}
-                for <strong>{secret.app}</strong>. You won’t be able to view it again.
-              </p>
-              <code className="secret">{secret.key}</code>
-              <div className="action-row">
-                <button className="secondary" onClick={() => copy(secret.key)}>
-                  <Copy />
-                  Copy secret
-                </button>
-                <button
-                  className="secondary"
-                  onClick={() =>
-                    copy(
-                      (secret.key.startsWith("whsec_") ? "GATEWAY_WEBHOOK_SECRET" : "GATEWAY_KEY") +
-                        "=" +
-                        secret.key,
-                    )
-                  }
-                >
-                  <Code />
-                  Copy .env
-                </button>
-              </div>
+              {secret.mcpExpiresAt ? (
+                <>
+                  <p>
+                    Save this token as <code>BYLE_MCP_TOKEN</code> in your agent’s environment.
+                    Keep it out of chats and source code. It expires on {when(secret.mcpExpiresAt)} MMT.
+                  </p>
+                  {showToken && <code className="secret">{secret.key}</code>}
+                  <div className="action-row">
+                    <button className="secondary" onClick={() => setShowToken(!showToken)}>
+                      {showToken ? "Hide token" : "Show token"}
+                    </button>
+                    <button className="secondary" onClick={() => copy(secret.key)}>
+                      <Copy /> Copy token
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p>
+                    Save the {secret.key.startsWith("whsec_") ? "webhook signing secret" : "API key"}{" "}
+                    for <strong>{secret.app}</strong>. You won’t be able to view it again.
+                  </p>
+                  <code className="secret">{secret.key}</code>
+                  <div className="action-row">
+                    <button className="secondary" onClick={() => copy(secret.key)}>
+                      <Copy />
+                      Copy secret
+                    </button>
+                    <button
+                      className="secondary"
+                      onClick={() =>
+                        copy(
+                          (secret.key.startsWith("whsec_") ? "GATEWAY_WEBHOOK_SECRET" : "GATEWAY_KEY") +
+                            "=" +
+                            secret.key,
+                        )
+                      }
+                    >
+                      <Code />
+                      Copy .env
+                    </button>
+                  </div>
+                </>
+              )}
               <label className="ack">
                 <input
                   type="checkbox"

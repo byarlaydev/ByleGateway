@@ -23,6 +23,10 @@ import type { Request, Response } from "express";
 import type { RawBodyRequest } from "@nestjs/common";
 import { db } from "./db";
 import { deleteApp } from "./delete-app";
+import {
+  applicationName, claimable, claimAppKey, createMcpApplication, generateAppKey,
+  issueMcpToken, listMcpTokens, mcpAccess, revokeMcpToken,
+} from "./mcp-apps";
 import { assertSame, equal, hash, paymentInput, publicHttpsOrigin, verifyCallback } from "./rules";
 import { provider, providerMode, upstream, providerReference, gatewayReference } from "./provider";
 import { checkout, event, find, reconcile, uuid } from "./payments";
@@ -197,7 +201,9 @@ class GatewayController {
     ];
     const [apps, summary, count, payments, activity] = await Promise.all([
       db.query(
-        "SELECT id,name,key_prefix,active,created_at,webhook_url,(SELECT count(*) FROM payments WHERE app_id=apps.id) AS payment_count FROM apps WHERE deleted_at IS NULL ORDER BY created_at DESC",
+        `SELECT id,name,key_prefix,active,created_at,webhook_url,${claimable} AS key_claimable,
+          (SELECT count(*) FROM payments WHERE app_id=apps.id) AS payment_count
+         FROM apps WHERE deleted_at IS NULL ORDER BY created_at DESC`,
       ),
       db.query(
         `SELECT count(*) AS total,count(*) FILTER(WHERE status='SUCCESS') AS successful,COALESCE(sum(amount) FILTER(WHERE status='SUCCESS'),0)::text AS volume,count(*) FILTER(WHERE status IN ('CREATING','PENDING')) AS pending FROM payments WHERE created_at>=now()-make_interval(days=>$1::int) AND ($2::uuid IS NULL OR app_id=$2)`,
@@ -405,14 +411,46 @@ class GatewayController {
     await auditLog("delivery.resend", { deliveryId: id });
     return { queued: true };
   }
+  @Get("admin/mcp-tokens") async tokens(@Req() req: Request) {
+    owner(req);
+    return listMcpTokens();
+  }
+  @Post("admin/mcp-tokens") async issueToken(@Req() req: Request) {
+    owner(req);
+    return issueMcpToken();
+  }
+  @Delete("admin/mcp-tokens/:id") async revokeToken(
+    @Req() req: Request, @Param("id") id: string,
+  ) {
+    owner(req);
+    return revokeMcpToken(uuid(id));
+  }
+  @Post("admin/apps/:id/claim-key") @HttpCode(200) async claim(
+    @Req() req: Request, @Param("id") id: string,
+  ) {
+    owner(req);
+    return claimAppKey(uuid(id));
+  }
+  // Only the server-side MCP handler may call these internal routes.
+  @Get("admin/mcp/access") async checkMcp(@Req() req: Request) {
+    owner(req);
+    const { environment } = await mcpAccess(req.headers["x-byle-mcp-token"]);
+    return { environment };
+  }
+  @Post("admin/mcp/applications") async createWithMcp(
+    @Req() req: Request, @Body() body: Record<string, unknown>,
+  ) {
+    owner(req);
+    return createMcpApplication(req.headers["x-byle-mcp-token"], body);
+  }
   @Post("admin/apps/:id/rotate-key") async rotate(
     @Req() req: Request,
     @Param("id") id: string,
   ) {
     owner(req);
-    const key = `bg_${randomBytes(32).toString("hex")}`;
+    const key = generateAppKey();
     const { rows } = await db.query(
-      "UPDATE apps SET key_hash=$2,key_prefix=$3,active=true WHERE id=$1 AND deleted_at IS NULL RETURNING id,name,key_prefix,active,created_at",
+      "UPDATE apps SET key_hash=$2,key_prefix=$3,active=true,mcp_sealed_key=NULL WHERE id=$1 AND deleted_at IS NULL RETURNING id,name,key_prefix,active,created_at",
       [uuid(id), hash(key), key.slice(0, 11)],
     );
     if (!rows[0]) throw new NotFoundException();
@@ -472,16 +510,11 @@ class GatewayController {
     @Body() body: { name?: unknown },
   ) {
     owner(req);
-    if (
-      typeof body?.name !== "string" ||
-      !body.name.trim() ||
-      body.name.length > 60
-    )
-      throw new BadRequestException("App name must be 1–60 characters");
-    const key = `bg_${randomBytes(32).toString("hex")}`;
+    const name = applicationName(body?.name);
+    const key = generateAppKey();
     const { rows } = await db.query(
       "INSERT INTO apps(id,name,key_hash,key_prefix) VALUES($1,$2,$3,$4) RETURNING id,name,key_prefix,active,created_at",
-      [randomUUID(), body.name.trim(), hash(key), key.slice(0, 11)],
+      [randomUUID(), name, hash(key), key.slice(0, 11)],
     );
     await auditLog("app.created", { appId: rows[0].id, name: rows[0].name });
     return { ...rows[0], key };
@@ -500,7 +533,7 @@ class GatewayController {
   ) {
     owner(req);
     const result = await db.query(
-      "UPDATE apps SET active=false WHERE id=$1 AND deleted_at IS NULL RETURNING id",
+      "UPDATE apps SET active=false,mcp_sealed_key=NULL WHERE id=$1 AND deleted_at IS NULL RETURNING id",
       [uuid(id)],
     );
     if (!result.rowCount) throw new NotFoundException();
@@ -671,6 +704,7 @@ async function bootstrap() {
   let windowStart = Date.now();
   app.getHttpAdapter().getInstance().set("trust proxy", 1);
   app.use((req: Request, res: Response, next: () => void) => {
+    if (req.path.startsWith("/admin/")) res.setHeader("Cache-Control", "no-store");
     if (req.path === "/health") {
       next();
       return;

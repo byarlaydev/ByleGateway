@@ -71,6 +71,15 @@ CREATE TABLE IF NOT EXISTS webhook_hosts (
  hostname text PRIMARY KEY CHECK(hostname=lower(hostname) AND length(hostname) BETWEEN 3 AND 253),
  created_at timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO gateway_migrations(version) VALUES(1),(2),(3),(4),(5),(6) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+ id uuid PRIMARY KEY, token_hash text UNIQUE NOT NULL, prefix text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL DEFAULT (now()+interval '30 days'),
+ last_used_at timestamptz, revoked_at timestamptz
+);
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS mcp_token_id uuid REFERENCES mcp_tokens(id);
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS mcp_request_hash text UNIQUE;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS mcp_sealed_key text;
+INSERT INTO gateway_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7) ON CONFLICT DO NOTHING;
 CREATE INDEX IF NOT EXISTS payments_created_idx ON payments(created_at DESC);
 `;

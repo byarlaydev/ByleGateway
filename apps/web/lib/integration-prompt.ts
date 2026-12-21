@@ -21,7 +21,7 @@ Store these variables on the application server.
 - GATEWAY_URL=${gatewayApiOrigin(gatewayUrl)}
 - GATEWAY_KEY=<this application's bg_ API key, supplied through backend secrets>
 - GATEWAY_WEBHOOK_SECRET=<the whsec_ signing secret, supplied through backend secrets>
-Never request secrets in chat, commit them, log them, or expose them in browser/mobile code. Add placeholder entries to the app's environment example. The gateway owner registers this app under API keys → Add application and supplies its one-time key securely. Do not use owner credentials or another app's key.
+Never request secrets in chat, commit them, log them, or expose them in browser/mobile code. Add placeholder entries to the app's environment example. The gateway owner can use API keys → Add application. With separate owner approval and a private MCP connection at ${new URL(gatewayUrl).origin}/mcp/apps, byle_create_application can register a new app and generate its key. Only the owner can reveal it once within one hour under API keys → Reveal key. Do not use owner credentials or another app's key.
 Use synthetic data for local tests. Start merchant testing in sandbox with its own keys and database. Keep live credentials separate. Never send credentials, customer data or checkout links to the MCP server.`,
 
     payments: `Payment API\nUse Authorization: Bearer GATEWAY_KEY on server requests.

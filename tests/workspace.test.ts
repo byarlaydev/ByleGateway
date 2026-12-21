@@ -40,4 +40,5 @@ test("history defaults to the widest supported date range", () => {
   assert.equal(defaultRange("Overview"), "30");
   assert.equal(dashboardPath(true), "/?view=transactions");
   assert.equal(dashboardPath(false), "/");
+  assert.equal(dashboardPath(false, true), "/?view=keys");
 });

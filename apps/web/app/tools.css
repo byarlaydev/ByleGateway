@@ -573,3 +573,27 @@ pre {
     flex-direction: column;
   }
 }
+
+.mcp-token-actions,
+.mcp-tokens li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.mcp-token-actions {
+  margin: 16px 0;
+}
+.mcp-tokens {
+  padding: 0;
+  margin: 0;
+}
+.mcp-tokens li {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.mcp-tokens p {
+  font-size: 12px;
+  margin-top: 3px;
+}

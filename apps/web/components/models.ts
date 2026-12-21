@@ -2,6 +2,7 @@ export type App = {
   id: string;
   name: string;
   key_prefix: string;
+  key_claimable?: boolean;
   active: boolean;
   created_at: string;
   webhook_url?: string | null;

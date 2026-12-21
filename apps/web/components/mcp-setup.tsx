@@ -28,36 +28,49 @@ export function McpSetup({ origin, copy }: { origin: string; copy: (text: string
     <section className="panel mcp-setup" aria-labelledby="mcp-heading">
       <div className="card-heading">
         <h2 id="mcp-heading">MCP server for coding agents</h2>
-        <span className="badge neutral">Read only</span>
+        <span className="badge neutral">Public · Read only</span>
       </div>
       <p>
         Your agent can read Byle’s API guide and sample webhook events without a login or API key.
         The server can’t access your payments.
       </p>
-      <TabGroup>
-        <TabList className="mcp-tabs" aria-label="MCP setup method">
-          {options.map(({ name }) => (
-            <Tab key={name}>{name}</Tab>
-          ))}
-        </TabList>
-        <TabPanels>
-          {options.map(({ name, hint, value, action }) => (
-            <TabPanel key={name}>
-              <p>{hint}</p>
-              <div className="mcp-snippet">
-                <code>{origin && value}</code>
-                <button className="secondary" disabled={!origin} onClick={() => copy(value)}>
-                  <Copy size={14} aria-hidden /> {action}
-                </button>
-              </div>
-            </TabPanel>
-          ))}
-        </TabPanels>
-      </TabGroup>
+      <McpConnection origin={origin} copy={copy} label="MCP setup method" options={options} />
       <p className="mcp-example">
         Once connected, copy the integration prompt below or run <code>byle_integrate_mmqr</code> in
         your agent.
       </p>
     </section>
+  );
+}
+
+export function McpConnection({
+  origin, copy, label, options,
+}: {
+  origin: string;
+  copy: (text: string) => void;
+  label: string;
+  options: { name: string; hint: string; value: string; action: string }[];
+}) {
+  return (
+    <TabGroup>
+      <TabList className="mcp-tabs" aria-label={label}>
+        {options.map(({ name }) => (
+          <Tab key={name}>{name}</Tab>
+        ))}
+      </TabList>
+      <TabPanels>
+        {options.map(({ name, hint, value, action }) => (
+          <TabPanel key={name}>
+            <p>{hint}</p>
+            <div className="mcp-snippet">
+              <code>{origin && value}</code>
+              <button className="secondary" disabled={!origin} onClick={() => copy(value)}>
+                <Copy size={14} aria-hidden /> {action}
+              </button>
+            </div>
+          </TabPanel>
+        ))}
+      </TabPanels>
+    </TabGroup>
   );
 }

@@ -9,9 +9,11 @@ import { dashboardPath, type Environment } from "../lib/workspace";
 export default function Login({
   environment,
   transactions,
+  keys,
 }: {
   environment: Environment | null;
   transactions: boolean;
+  keys: boolean;
 }) {
   const [password, setPassword] = useState(""),
     [code, setCode] = useState(""),
@@ -39,7 +41,7 @@ export default function Login({
         setBusy(false);
         return;
       }
-      window.location.replace(dashboardPath(transactions));
+      window.location.replace(dashboardPath(transactions, keys));
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -59,7 +61,7 @@ export default function Login({
         <div className="signin-body">
           <div className="login-heading">
             <div className="login-symbol">{mfaRequired ? <Fingerprint /> : <LockKey />}</div>
-            {environment && <EnvironmentSwitch current={environment} transactions={transactions} />}
+            {environment && <EnvironmentSwitch current={environment} transactions={transactions} keys={keys} />}
           </div>
           <h1>{mfaRequired ? "Verify your sign-in" : "Sign in to your gateway."}</h1>
           <p>

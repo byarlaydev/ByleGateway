@@ -59,7 +59,8 @@ To receive signed payment notifications, choose the correct Live or Sandbox dash
 
 The allowlist applies to every app in that environment. Dashboard changes take effect without a restart. Hostnames configured through `WEBHOOK_ALLOWED_HOSTS` remain available as read-only entries. The gateway checks DNS and pins a public address for each request.
 
-- [Connect an AI coding agent through the read-only MCP server](docs/INTEGRATION.md#connect-a-coding-agent)
+- [Connect an AI coding agent to the public MCP guide](docs/INTEGRATION.md#connect-a-coding-agent)
+- [Create applications and API keys through private MCP](docs/INTEGRATION.md#create-apps-with-mcp)
 - [Integration walkthrough and webhook verification](docs/INTEGRATION.md)
 - [API reference, filters, checkout, and delivery controls](docs/API.md)
 - [Deployment, secrets, worker behavior, backups, and recovery](docs/OPERATIONS.md)
@@ -79,6 +80,8 @@ npm run test:integration -w apps/api
 The integration test creates and drops an isolated, randomly named PostgreSQL schema. It uses a local provider mock, never moves money, and covers concurrent idempotency, isolation, callbacks, worker recovery, encrypted app webhooks, retries, expired leases, rotation, checkout privacy, and reports beyond 500 records. It needs permission to create/drop a schema in the development database and free ports 4401/4402.
 
 With both development servers running, `npm run test:session` verifies owner login, cross-origin rejection, registration, and revocation through the Next.js proxy, logout replay rejection, and restricted database privileges, removing its temporary app afterward.
+
+With a disposable local sandbox database and both services running, `node tests/mcp-apps.mjs` checks private MCP discovery, authentication, concurrent retries, token limits, one-time key collection and revocation. It leaves synthetic audit records and soft-deleted apps.
 
 Verify backup restoration against the local database:
 

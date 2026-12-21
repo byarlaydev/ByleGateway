@@ -8,8 +8,10 @@ export default async function Page({
 }: {
   searchParams: Promise<{ view?: string | string[] }>;
 }) {
-  const transactions = (await searchParams).view === "transactions";
+  const { view } = await searchParams;
   const token = (await cookies()).get(sessionCookie)?.value;
-  if (!(await authenticated(token))) redirect(transactions ? "/login?view=transactions" : "/login");
-  return <Dashboard now={Date.now()} initialPage={transactions ? "Transactions" : "Overview"} />;
+  if (!(await authenticated(token)))
+    redirect(view === "transactions" || view === "keys" ? "/login?view=" + view : "/login");
+  const page = view === "transactions" ? "Transactions" : view === "keys" ? "API keys" : "Overview";
+  return <Dashboard now={Date.now()} initialPage={page} />;
 }
