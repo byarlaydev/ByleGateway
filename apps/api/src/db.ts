@@ -89,6 +89,14 @@ CREATE TABLE IF NOT EXISTS mcp_webhook_requests (
  added_host boolean NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (token_id, request_hash)
 );
-INSERT INTO gateway_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8) ON CONFLICT DO NOTHING;
+ALTER TABLE owner_sessions ADD COLUMN IF NOT EXISTS mfa_version integer;
+CREATE TABLE IF NOT EXISTS sandbox_sessions (
+ code_hash text PRIMARY KEY, challenge text NOT NULL, token_hash text UNIQUE,
+ owner_hash text NOT NULL REFERENCES owner_sessions(token_hash) ON DELETE CASCADE,
+ expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sandbox_sessions_owner_idx ON sandbox_sessions(owner_hash);
+CREATE INDEX IF NOT EXISTS sandbox_sessions_expiry_idx ON sandbox_sessions(expires_at);
+INSERT INTO gateway_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9) ON CONFLICT DO NOTHING;
 CREATE INDEX IF NOT EXISTS payments_created_idx ON payments(created_at DESC);
 `;

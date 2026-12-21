@@ -109,8 +109,10 @@ type Secret = { key: string; app: string; mcpExpiresAt?: string };
 export default function Dashboard({
   now,
   initialPage,
+  delegated,
 }: {
   now: number;
+  delegated: boolean;
   initialPage: "Overview" | "Transactions" | "API keys";
 }) {
   const [page, setPage] = useState<string>(initialPage);
@@ -175,12 +177,17 @@ export default function Dashboard({
   }, []);
   useEffect(() => {
     const timer = setTimeout(load, 200);
+    const resume = () => { if (!document.hidden) void load(); };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", resume);
     const refresh = setInterval(() => {
       if (!document.hidden) void load();
     }, 30000);
     return () => {
       clearTimeout(timer);
       clearInterval(refresh);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pageshow", resume);
       loadId.current++;
     };
   }, [load, keys]);
@@ -1034,7 +1041,13 @@ const payment = await response.json();`;
               </div>
             </section>
           )}
-          {page === "Settings" && <MfaSettings />}
+          {page === "Settings" && (delegated ? (
+            <section className="panel mfa-settings">
+              <h2>Two-factor authentication</h2>
+              <p>Live and Sandbox share one sign-in. Manage your authenticator and recovery codes in Live settings.</p>
+              <a className="text-link" href="https://live-gateway.byle.me/">Open Live</a>
+            </section>
+          ) : <MfaSettings />)}
           {page === "Settings" && <AuditLog />}
         </main>
       </div>

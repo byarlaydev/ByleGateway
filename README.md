@@ -38,7 +38,7 @@ For existing installations, back up the database, apply `db:migrate`, and restar
 
 ## Find transaction history
 
-[Live transactions](https://live-gateway.byle.me/?view=transactions) and [sandbox transactions](https://gateway.byle.me/?view=transactions) use separate databases and sign-ins. Choose **Live** or **Sandbox** at sign-in or in the dashboard header. Overview defaults to 30 days. Transactions opens the last 365 days and lets you filter by app, status and order. **API keys** lists connected apps, their lifetime transaction counts and their webhook controls.
+[Live transactions](https://live-gateway.byle.me/?view=transactions) and [sandbox transactions](https://gateway.byle.me/?view=transactions) keep separate data and share one owner sign-in on the paired Byle deployment. Use your Live password and authenticator, then switch between **Live** and **Sandbox** in the header. Signing out of either workspace ends both sessions in that browser. See [workspace sign-in](docs/OPERATIONS.md#two-dashboards-one-sign-in). Overview defaults to 30 days. Transactions opens the last 365 days and lets you filter by app, status and order. **API keys** lists connected apps, their lifetime transaction counts and their webhook controls.
 
 ## Remove an application
 

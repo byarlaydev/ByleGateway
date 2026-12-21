@@ -7,6 +7,7 @@ import {
   sessionCookie,
   sessionRequest,
 } from "../../../lib/auth";
+import { privateCookie, ssoWorkspace } from "../../../lib/sso";
 export const runtime = "nodejs";
 const limiter = new LoginLimiter();
 function sameOrigin(req: NextRequest) {
@@ -26,7 +27,7 @@ async function handler(
 ) {
   const { path } = await ctx.params,
     route = path.join("/"),
-    token = req.cookies.get(sessionCookie)?.value;
+    token = req.cookies.get(sessionCookie())?.value;
   const json = (value: unknown, status = 200) =>
     NextResponse.json(value, {
       status,
@@ -48,9 +49,13 @@ async function handler(
             );
         }
         const response = json({ ok: true });
-        response.cookies.delete(sessionCookie);
+        response.cookies.set(sessionCookie(), "", {
+          ...privateCookie, secure: !!ssoWorkspace() || process.env.NODE_ENV === "production", maxAge: 0,
+        });
         return response;
       }
+      if (ssoWorkspace() === "sandbox")
+        return json({ message: "Use Live to sign in to both workspaces." }, 403);
       credentialVersion();
       const client =
         process.env.TRUST_PROXY === "true"
@@ -95,17 +100,16 @@ async function handler(
       if (session.mfaRequired) return json({ mfaRequired: true });
       limiter.succeeded(client);
       const result = json({ ok: true });
-      result.cookies.set(sessionCookie, session.token, {
-        httpOnly: true,
-        sameSite: "strict",
-        secure: process.env.NODE_ENV === "production",
-        path: "/",
+      result.cookies.set(sessionCookie(), session.token, {
+        ...privateCookie, secure: !!ssoWorkspace() || process.env.NODE_ENV === "production",
         maxAge: 28800,
       });
       return result;
     }
     if (!(await authenticated(token)))
       return json({ message: "Sign in to your workspace" }, 401);
+    if (ssoWorkspace() === "sandbox" && (route === "admin/mfa" || route.startsWith("admin/mfa/")))
+      return json({ message: "Manage two-factor authentication in Live." }, 403);
     const deletingApp =
       req.method === "DELETE" && /^admin\/apps\/[a-f0-9-]{36}$/.test(route);
     const webhookHosts = route === "admin/webhook-hosts" &&

@@ -1,5 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-export const sessionCookie = "byle_session";
+import { askLive, isHex, ssoWorkspace } from "./sso";
+
+export function sessionCookie() {
+  return ssoWorkspace() ? "__Host-byle_session" : "byle_session";
+}
 export function credentialVersion() {
   const password = process.env.OWNER_PASSWORD,
     token = process.env.OWNER_TOKEN;
@@ -28,6 +32,12 @@ export function passwordMatches(password: unknown) {
   );
 }
 export async function sessionRequest(method: string, token?: string, code?: string) {
+  const workspace = ssoWorkspace();
+  if (workspace === "sandbox") {
+    if (!isHex(token) || (method !== "GET" && method !== "DELETE"))
+      throw new Error("Use Live to sign in.");
+    return askLive({ action: method === "DELETE" ? "revoke" : "check", token });
+  }
   const version = credentialVersion();
   return fetch(
     `${process.env.API_ORIGIN || "http://127.0.0.1:4000"}/admin/sessions${method === "POST" ? "" : "/current"}`,
@@ -38,25 +48,27 @@ export async function sessionRequest(method: string, token?: string, code?: stri
         "Content-Type": "application/json",
         "X-Owner-Session": token || "",
         "X-Credential-Version": version,
+        ...(workspace === "live" ? { "X-Require-Owner-MFA": "true" } : {}),
       },
       body:
         method === "POST"
           ? JSON.stringify({ credentialVersion: version, code })
           : undefined,
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(10000),
     },
   );
 }
 export async function authenticated(token?: string) {
-  if (!token || !/^[a-f0-9]{64}$/.test(token)) return false;
+  if (!isHex(token)) return false;
   const response = await sessionRequest("GET", token);
   if (response.status === 401) return false;
   if (!response.ok)
     throw new Error(
       "The gateway API is unavailable. Check the API and PostgreSQL services.",
     );
-  return true;
+  return response.status === 200 && (await response.json()).authenticated === true;
 }
 // shortcut: login throttling is per process; use a shared limiter before deploying multiple web replicas.
 export class LoginLimiter {

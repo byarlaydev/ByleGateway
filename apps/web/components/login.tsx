@@ -4,16 +4,22 @@ import { Field, Input, Label, Button } from "@headlessui/react";
 import { Eye, EyeSlash, LockKey, Fingerprint, ArrowLeft, ShieldCheck } from "@phosphor-icons/react";
 import { Brand, Weave } from "./brand";
 import { EnvironmentSwitch } from "./environment-switch";
-import { dashboardPath, type Environment } from "../lib/workspace";
+import type { Environment } from "../lib/workspace";
 
 export default function Login({
   environment,
   transactions,
   keys,
+  afterLogin,
+  shared,
+  returning,
 }: {
   environment: Environment | null;
   transactions: boolean;
   keys: boolean;
+  afterLogin: string;
+  shared: boolean;
+  returning: boolean;
 }) {
   const [password, setPassword] = useState(""),
     [code, setCode] = useState(""),
@@ -41,7 +47,7 @@ export default function Login({
         setBusy(false);
         return;
       }
-      window.location.replace(dashboardPath(transactions, keys));
+      window.location.replace(afterLogin);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -61,12 +67,15 @@ export default function Login({
         <div className="signin-body">
           <div className="login-heading">
             <div className="login-symbol">{mfaRequired ? <Fingerprint /> : <LockKey />}</div>
-            {environment && <EnvironmentSwitch current={environment} transactions={transactions} keys={keys} />}
+            {environment && !returning && <EnvironmentSwitch current={environment} transactions={transactions} keys={keys} />}
           </div>
           <h1>{mfaRequired ? "Verify your sign-in" : "Sign in to your gateway."}</h1>
           <p>
             {mfaRequired
-              ? "Enter your 6-digit authenticator code or an unused recovery code."
+              ? shared ? "Enter your Live authenticator code or an unused Live recovery code."
+                : "Enter your 6-digit authenticator code or an unused recovery code."
+              : returning ? "Sign in with your Live owner account to continue to Sandbox."
+              : shared ? "Sign in once to access Live and Sandbox."
               : environment === "sandbox"
                 ? "Sandbox shows test payments only. Choose Live to see real transactions."
                 : environment === "live"

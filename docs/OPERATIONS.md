@@ -74,6 +74,16 @@ The process environment takes precedence over local `.env`. Restart after change
 
 The SDK infers sandbox when either provider key contains `_test_`. Sandbox/live use separate databases, credentials, encryption keys, and callback URLs. Never switch an active database to another provider environment. The UI mode label reflects configuration, not merchant approval.
 
+## Two dashboards, one sign-in
+
+The two Byle workspaces share a single owner login when paired. The Live gateway handles the password and authenticator or recovery code, including visits that begin in Sandbox. Keep the Live authenticator and recovery codes. **Settings** in Live manages two-factor authentication. Sign out from either dashboard to revoke the session in both. A different browser or device still requires its own sign-in.
+
+Only use this mode for the two exact Byle dashboard hostnames controlled by the same owner. Set `BYLE_SSO_WORKSPACE=live` on the web service at `live-gateway.byle.me` and `BYLE_SSO_WORKSPACE=sandbox` at `gateway.byle.me`. Provide the same random 32-byte hexadecimal `BYLE_SSO_SECRET` to both **web** services using secret storage. Generate a dedicated value with `openssl rand -hex 32`. Keep the API owner tokens and database credentials independent. Leave both SSO variables unset for a standalone deployment. For the paired VPS deployment, the `web` service in each Compose file has `env_file: .env.sso`. Each `.env.sso` contains only the two SSO variables and is readable only by its owner. Preserve this entry when replacing the Compose file. Apply migration 9 and enable MFA on Live before pairing. Deploy Live first and verify the Sandbox web service can reach Live over HTTPS.
+
+The browser receives separate Secure, HttpOnly, host-only cookies. Sandbox sends a SHA-256 challenge to Live. A one-use, 60-second code returns to the fixed Sandbox callback. The Sandbox server exchanges it with the original browser verifier over HTTPS. The Live server authenticates the service and checks each delegated session against its parent, credential revision, MFA version and original eight-hour expiry. Neither a Live session token nor an API key crosses the dashboard boundary. Keep query strings and authorization headers out of proxy logs. Never cache `/sso/*`.
+
+If Live is unavailable, Sandbox cannot sign in or validate dashboard sessions. Restore Live connectivity and verify the web service settings. If MFA is disabled, enable it again in Live before opening Sandbox. Each workspace retains its own payments, webhook destinations, API keys, MCP access, provider settings and audit history.
+
 ## Worker and payment recovery
 
 The API runs one worker tick every ten seconds, claiming at most five due reconciliation jobs and five outgoing deliveries using PostgreSQL row locks with `SKIP LOCKED`. Leases make jobs recoverable after a restart; outbound completion updates are fenced by a unique claim ID. Worker ticks do not overlap in one process. Restart-safe state lives in PostgreSQL, not memory. Monitor worker heartbeat using the owner setup checklist.
@@ -117,5 +127,7 @@ For production, use the same command with `-p byle-production -f compose.product
 `docker compose down` retains volumes. `down -v` permanently deletes them. Avoid volume deletion unless you intend to erase all records.
 
 ## Verification boundary
+
+Run `./node_modules/.bin/tsx tests/sso.integration.ts` against a disposable local migration database to check ticket expiry, concurrent redemption, MFA revision and logout. `tests/sso-browser.cjs` is an optional Chrome test for two local web services with synthetic credentials. It requires Playwright and a loopback-only backchannel. Start the Sandbox web process with `node -r ./tests/sso-backchannel.cjs node_modules/next/dist/bin/next start apps/web --hostname 127.0.0.1 --port 3000` and its API at `http://127.0.0.1:4000`. Set `SSO_START_LIVE=1` to reverse the test direction.
 
 Local automated tests use a real PostgreSQL instance and an isolated schema, plus a mock provider and injected webhook sender. They verify application behavior without a real merchant transaction. The security unit tests verify signatures, encryption tampering, URL allowlists, and blocked network ranges. They do not prove remote TLS issuance or actual recipient/provider reachability. Complete a merchant-sandbox checkout and app fulfillment, then a controlled live transaction, before production use. Deployment needs your real domains, merchant credentials, and secure offsite backup destination.

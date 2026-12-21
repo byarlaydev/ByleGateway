@@ -23,6 +23,7 @@ import type { Request, Response } from "express";
 import type { RawBodyRequest } from "@nestjs/common";
 import { db } from "./db";
 import { deleteApp } from "./delete-app";
+import { sandboxSession } from "./sandbox-sessions";
 import {
   applicationName, claimable, claimAppKey, createMcpApplication, generateAppKey,
   issueMcpToken, listMcpTokens, mcpAccess, revokeMcpToken,
@@ -108,7 +109,9 @@ class GatewayController {
       !/^[a-f0-9]{64}$/.test(body.credentialVersion)
     )
       throw new BadRequestException("Invalid credential revision");
-    const status = await mfaStatus();
+    const { rows: [status] } = await db.query(
+      "SELECT enabled,version FROM owner_mfa WHERE id='owner'",
+    );
     if (status.enabled) {
       if (typeof body.code !== "string" || !body.code.trim())
         return { mfaRequired: true };
@@ -122,10 +125,15 @@ class GatewayController {
       "DELETE FROM owner_sessions WHERE expires_at<=now() OR credential_version<>$1",
       [body.credentialVersion],
     );
-    await db.query(
-      "INSERT INTO owner_sessions(token_hash,credential_version) VALUES($1,$2)",
-      [hash(token), body.credentialVersion],
+    // Bind only an actual factor verification to this revision. If MFA
+    // changed during sign-in, restart instead of inheriting its new state.
+    const { rowCount } = await db.query(
+      `INSERT INTO owner_sessions(token_hash,credential_version,mfa_version)
+       SELECT $1, $2, CASE WHEN enabled THEN version END FROM owner_mfa
+       WHERE id='owner' AND enabled=$3 AND version=$4`,
+      [hash(token), body.credentialVersion, status.enabled, status.version],
     );
+    if (!rowCount) throw new UnauthorizedException();
     await auditLog("session.created");
     return { token };
   }
@@ -136,11 +144,21 @@ class GatewayController {
     if (!/^[a-f0-9]{64}$/.test(token) || !/^[a-f0-9]{64}$/.test(version))
       throw new UnauthorizedException();
     const { rowCount } = await db.query(
-      "SELECT 1 FROM owner_sessions WHERE token_hash=$1 AND credential_version=$2 AND expires_at>now()",
-      [hash(token), version],
+      `SELECT 1 FROM owner_sessions s JOIN owner_mfa m ON m.id='owner'
+       WHERE s.token_hash=$1 AND s.credential_version=$2 AND s.expires_at>now()
+         AND (NOT $3::boolean OR NOT m.enabled OR s.mfa_version=m.version)`,
+      [hash(token), version, req.headers["x-require-owner-mfa"] === "true"],
     );
     if (!rowCount) throw new UnauthorizedException();
     return { authenticated: true };
+  }
+  @Post("admin/sessions/sandbox/:action") @HttpCode(200) async sandboxAccess(
+    @Req() req: Request, @Param("action") action: string, @Body() body: Record<string, unknown>,
+  ) {
+    owner(req);
+    return sandboxSession(
+      action, req.headers["x-credential-version"], req.headers["x-owner-session"], body,
+    );
   }
   @Delete("admin/sessions/current") async deleteSession(@Req() req: Request) {
     owner(req);

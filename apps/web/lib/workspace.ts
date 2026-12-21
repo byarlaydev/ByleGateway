@@ -1,4 +1,4 @@
-// The public dashboards have separate authentication, app keys and payment records.
+// Workspace switching never carries app keys or payment records.
 export const gateways = {
   live: { label: "Live", host: "live-gateway.byle.me", api: "https://live-payment.byle.me" },
   sandbox: { label: "Sandbox", host: "gateway.byle.me", api: "https://payment.byle.me" },
