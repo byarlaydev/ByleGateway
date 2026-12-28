@@ -14,6 +14,7 @@ function unauthorized() {
 async function handle(request: Request) {
   const origin = checkRequest(request, true);
   if (typeof origin !== "string") return noStore(origin);
+  if (environmentForHost(new URL(origin).host) === "sandbox") return noStore(new Response(null, { status: 410 }));
   const token = /^Bearer (byle_mcp_[0-9a-f]{64})$/i.exec(request.headers.get("authorization") ?? "")?.[1];
   if (!token) return unauthorized();
 

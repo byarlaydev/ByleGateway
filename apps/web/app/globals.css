@@ -295,39 +295,6 @@ label + .password-input {
   line-height: 1.4;
   white-space: nowrap;
 }
-.environment-switch {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--paper);
-  font-size: 13px;
-  font-weight: 650;
-}
-.environment-switch > * {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 11px;
-  min-height: 32px;
-  border-radius: 8px;
-}
-.environment-switch a:not(.green, .yellow) {
-  color: var(--muted);
-}
-.environment-switch a:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.environment-switch a:not(.green, .yellow):hover {
-  color: var(--blue);
-  background: var(--ice);
-}
-.environment-switch i,
 .badge i,
 .provider i {
   height: 6px;

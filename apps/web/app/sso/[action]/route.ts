@@ -30,6 +30,7 @@ function sessionApi(action: "issue" | "exchange" | "check" | "revoke", body: obj
 // Browser redirects use fixed origins and two allowlisted views. The challenge
 // binds a one-time code to the browser that started the Sandbox visit.
 export async function GET(req: NextRequest, ctx: Context) {
+  if (process.env.NODE_ENV === "production") return deny(410);
   const workspace = ssoWorkspace();
   if (!workspace || environmentForHost(req.headers.get("host")) !== workspace || req.method !== "GET")
     return deny();
@@ -83,6 +84,7 @@ export async function GET(req: NextRequest, ctx: Context) {
 // Only the Sandbox server can exchange, check or revoke a delegated session.
 // It can never issue a grant or use a child token for access to Live.
 export async function POST(req: NextRequest, ctx: Context) {
+  if (process.env.NODE_ENV === "production") return deny(410);
   if ((await ctx.params).action !== "session" || environmentForHost(req.headers.get("host")) !== "live" ||
       ssoWorkspace() !== "live") return deny();
   if (req.headers.has("origin") || !isSandboxService(req.headers.get("authorization"))) return deny(401);

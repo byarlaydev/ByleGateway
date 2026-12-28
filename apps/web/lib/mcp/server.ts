@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import {
   gatewayApiOrigin,
+  integrationWebOrigin,
   integrationGuide,
   integrationGuides,
   integrationPrompt,
@@ -40,7 +41,8 @@ function reply<T extends Record<string, unknown>>(data: T, text = JSON.stringify
 }
 
 // This module is intentionally independent of API clients, sessions and merchant secrets.
-export function createByleServer(webOrigin: string) {
+export function createByleServer(origin: string) {
+  const webOrigin = integrationWebOrigin(origin);
   const server = new McpServer(
     { name: "byle-gateway-mcp-server", version: "1.0.0", title: "Byle Gateway" },
     {

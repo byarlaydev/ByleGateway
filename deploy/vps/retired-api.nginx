@@ -1,0 +1,2 @@
+# Test API keys, callbacks and payment requests must never reach the live API.
+location / { return 410; }

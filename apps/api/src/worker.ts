@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { event, reconcile } from "./payments";
 import { sendWebhook } from "./webhooks";
+import { deliverTelegram } from "./telegram";
 export async function tick(deliver: typeof sendWebhook = sendWebhook) {
   await db.query(
     "INSERT INTO gateway_runtime(id,last_tick_at) VALUES('worker',now()) ON CONFLICT(id) DO UPDATE SET last_tick_at=now()",
@@ -44,6 +45,20 @@ export async function tick(deliver: typeof sendWebhook = sendWebhook) {
   );
 }
 export function startWorker() {
+  // Telegram outages and backoff must never stall provider or webhook checks.
+  let notifying = false;
+  const notifications = setInterval(async () => {
+    if (notifying) return;
+    notifying = true;
+    try {
+      await deliverTelegram();
+    } catch {
+      console.error("Telegram delivery check failed");
+    } finally {
+      notifying = false;
+    }
+  }, 2000);
+  notifications.unref();
   // A failed cleanup must never interrupt payment reconciliation.
   const clearExpiredKeys = () => {
     void db.query(
@@ -70,6 +85,7 @@ export function startWorker() {
   void run();
   return () => {
     clearInterval(timer);
+    clearInterval(notifications);
     clearInterval(cleanup);
   };
 }

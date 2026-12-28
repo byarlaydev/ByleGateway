@@ -198,6 +198,14 @@ async function run() {
     });
     assert.equal(b.status, 201);
     appIds.push(b.body.id);
+    for (const [path, method] of [
+      ["/admin/telegram", "GET"], ["/admin/telegram", "POST"],
+      ["/admin/telegram", "DELETE"], ["/admin/telegram/test", "POST"],
+    ]) assert.equal((await request(path, a.body.key, method)).status, 401);
+    const alerts = await request("/admin/telegram");
+    assert.equal(alerts.body.live, false);
+    assert.equal(alerts.body.enabled, false);
+    assert.equal((await request("/admin/telegram", owner, "POST", { version: 0 })).status, 409);
     const input = {
       orderId: "integration-order",
       amount: 25000,
@@ -239,6 +247,7 @@ async function run() {
       (await request(`/v1/payments/${payment.id}`, b.body.key)).status,
       404,
     );
+    assert.equal((await request(`/v1/payments/${payment.id}/cancel`, b.body.key, "POST")).status, 404);
     assert.equal(
       (await request(`/v1/payments/${payment.id}/refresh`, b.body.key, "POST"))
         .status,

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "./db";
 import { validTransition } from "./rules";
 import { provider, upstream, providerReference } from "./provider";
+import { queueTelegram } from "./telegram";
 export const uuid = (id: string) => {
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
@@ -45,6 +46,25 @@ export async function find(id: string, appId?: string) {
   );
   if (!rows[0]) throw new NotFoundException("Payment not found");
   return rows[0];
+}
+export async function cancelPayment(id: string, appId: string) {
+  const payment = await find(id, uuid(appId));
+  if (!["CREATING", "PENDING"].includes(payment.status)) return payment;
+
+  await event(payment.id, "merchant.cancel_requested");
+  try {
+    await upstream(() =>
+      provider().cancel({
+        orderId: providerReference(payment.id),
+        nonce: Date.now().toString(),
+      }),
+    );
+  } catch {
+    // A timeout can mean cancellation took effect, or the customer already paid.
+    await event(payment.id, "provider.cancel_unconfirmed");
+  }
+  // Only the verified lookup may change status and queue the merchant webhook.
+  return reconcile(payment.id, appId);
 }
 export async function reconcile(id: string, appId?: string) {
   await find(id, appId);
@@ -106,6 +126,7 @@ async function reconcilePayment(id: string, appId?: string) {
           { from: current.status, to: result.status },
           client,
         );
+        await queueTelegram(client, eventId, result.status);
         const {
           rows: [app],
         } = await client.query(

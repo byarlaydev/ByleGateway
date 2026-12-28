@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { EnvironmentSwitch } from "../apps/web/components/environment-switch";
-import { dashboardPath, defaultRange, environmentForHost } from "../apps/web/lib/workspace";
+import { liveDashboardTarget, parseDashboardTarget, dashboardPath, defaultRange, environmentForHost } from "../apps/web/lib/workspace";
 
-test("only Byle dashboard hosts offer live and sandbox switching", () => {
+test("known dashboard hosts remain distinct", () => {
   assert.equal(environmentForHost("live-gateway.byle.me"), "live");
   assert.equal(environmentForHost("gateway.byle.me"), "sandbox");
   for (const host of [
@@ -18,23 +15,16 @@ test("only Byle dashboard hosts offer live and sandbox switching", () => {
     assert.equal(environmentForHost(host), null);
 });
 
-test("switching environments preserves only the app reference, starting workspace and section", () => {
-  for (const current of ["live", "sandbox"] as const) {
-    const dest = current === "live" ? "gateway.byle.me" : "live-gateway.byle.me";
-    for (const transactions of [true, false]) {
-      const scope = { ref: "f".repeat(64), home: "live" as const };
-      const html = renderToStaticMarkup(
-        createElement(EnvironmentSwitch, { current, transactions, name: "Example Shop", scope }),
-      );
-      assert.match(html, current === "live" ? /Live<\/span>/ : /Sandbox<\/span>/);
-      assert.ok(
-        html.includes(`href="https://${dest}/?view=${transactions ? "transactions" : "keys"}&amp;appRef=${scope.ref}&amp;home=live"`),
-      );
-      assert.match(html, /aria-label="Environment for Example Shop"/);
-      assert.match(html, /referrerPolicy="no-referrer"/i);
-      assert.equal(html.match(/href=/g)?.length, 1);
-    }
-  }
+test("retired dashboards lead only to Live and do not forward app or sign-in details", () => {
+  const legacy = "gateway.byle.me", live = "live-gateway.byle.me";
+  const params = new URLSearchParams("view=transactions&code=secret&return=https://example.org&search=private");
+  const target = parseDashboardTarget(params)!;
+  assert.equal(liveDashboardTarget(legacy, "sandbox", target), "https://" + live + "/?view=transactions");
+  assert.equal(liveDashboardTarget(live, "live", target), null);
+  const scoped = parseDashboardTarget({ view: "keys", appRef: "f".repeat(64), home: "sandbox" })!;
+  assert.equal(liveDashboardTarget(live, "live", scoped), "https://" + live + "/");
+  assert.equal(liveDashboardTarget(legacy, null, scoped), "https://" + live + "/");
+  assert.equal(liveDashboardTarget(live, "live", parseDashboardTarget({ view:"keys", appRef:"f".repeat(64), home:"live" })!), null);
 });
 
 test("history defaults to the widest supported date range", () => {

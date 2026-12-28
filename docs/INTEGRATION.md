@@ -6,21 +6,20 @@ Open **Integration → MCP server for coding agents** in the owner dashboard. Co
 
 | Environment | MCP endpoint | Backend `GATEWAY_URL` |
 | --- | --- | --- |
-| Sandbox | `https://gateway.byle.me/mcp` | `https://payment.byle.me` |
 | Live | `https://live-gateway.byle.me/mcp` | `https://live-payment.byle.me` |
 
-Start with sandbox. Choose the command for your client.
+Byle Gateway runs live only. Use local mocks and synthetic inputs for tests. Never send test orders or test credentials to the live service. Choose the command for your client.
 
 **[Codex](https://developers.openai.com/codex/mcp/)**
 
 ```sh
-codex mcp add byle-gateway --url https://gateway.byle.me/mcp
+codex mcp add byle-gateway --url https://live-gateway.byle.me/mcp
 ```
 
 **[Claude Code](https://code.claude.com/docs/en/mcp)**
 
 ```sh
-claude mcp add --transport http byle-gateway https://gateway.byle.me/mcp
+claude mcp add --transport http byle-gateway https://live-gateway.byle.me/mcp
 ```
 
 Open a new agent session in your project. In **Integration**, choose **Copy integration prompt** and paste it into your agent. You can also run `byle_integrate_mmqr` in a client that supports MCP prompts. Both use the same instructions to fetch the full guide, check the API and checkout origins, adapt the examples and test retries and signed events. For agents without MCP, use **Copy standalone guide**.
@@ -36,15 +35,15 @@ Fixture scenarios cover `success`, `duplicate`, `stale`, `tampered`, `amount_mis
 
 ### Verify the connection
 
-From the gateway repo run `node tests/mcp-smoke.mjs https://gateway.byle.me/mcp` to check discovery, tools, resources, prompt and host mapping without a payment. [Evaluation cases](MCP-evaluation.xml) cover agent reasoning across the tools.
+From the gateway repo run `node tests/mcp-smoke.mjs https://live-gateway.byle.me/mcp` to check discovery, tools, resources, prompt and host mapping without a payment. [Evaluation cases](MCP-evaluation.xml) cover agent reasoning across the tools.
 
 The endpoint accepts MCP POSTs with a 32 KiB body limit and returns HTTP 405 on a plain browser GET. Use the plain URL without query parameters or an Authorization header. The service accepts requests from native clients without an Origin header and checks browser origins against the dashboard. It allows 180 calls per minute per client address per web process. The VPS proxy overwrites X-Forwarded-For. With TRUST_PROXY disabled, callers share the process limit.
 
-For a custom single-origin HTTPS deployment, pass `MCP_PUBLIC_ORIGIN` to the web container as the exact dashboard origin without a trailing slash. Preserve Host and forward both `/mcp` and `/mcp/apps` to Next.js. For custom split deployments also update `gatewayApiOrigin` in `apps/web/lib/integration-prompt.ts` for the public API host. The built-in Byle environments need no new configuration.
+For a custom single-origin HTTPS deployment, pass `MCP_PUBLIC_ORIGIN` to the web container as the exact dashboard origin without a trailing slash. Preserve Host and forward both `/mcp` and `/mcp/apps` to Next.js. For custom split deployments also update `gatewayApiOrigin` in `apps/web/lib/integration-prompt.ts` for the public API host. The hosted Byle deployment needs no new configuration.
 
 ## Create apps with MCP
 
-Keep the public documentation connection. To let an agent create apps, open **Integration → Create apps with MCP** in the [Sandbox dashboard](https://gateway.byle.me) or [Live dashboard](https://live-gateway.byle.me).
+Keep the public documentation connection. To let an agent create apps, open **Integration → Create apps with MCP** in the [Live dashboard](https://live-gateway.byle.me).
 
 1. If the agent should also set up webhooks, check **Allow webhook setup** before selecting **Create MCP token**. This lets it add public hostnames to the allowlist for **every app in this environment**. It can assign the first webhook only to active apps it creates with this token.
 2. Select **Create MCP token**. Store the one-time value as `BYLE_MCP_TOKEN` in the environment that starts your client. Keep it out of prompts, tool arguments, URLs, shell history and source control.
@@ -54,17 +53,17 @@ Existing tokens retain their permissions. Check for the **Apps + webhooks** labe
 For [Codex](https://developers.openai.com/codex/mcp/), register the private connection and restart your session.
 
 ```sh
-codex mcp add byle-apps --url https://gateway.byle.me/mcp/apps --bearer-token-env-var BYLE_MCP_TOKEN
+codex mcp add byle-apps --url https://live-gateway.byle.me/mcp/apps --bearer-token-env-var BYLE_MCP_TOKEN
 ```
 
-For Live use `https://live-gateway.byle.me/mcp/apps` and a Live token. If using both, set distinct connection names and token variables. Clients must send the token as a bearer credential on every request. Dashboard cookies and payment keys cannot authorize MCP calls.
+Clients must send the Live MCP token as a bearer credential on every request. Dashboard cookies and payment keys cannot authorize MCP calls. Never reuse a token from a retired workspace.
 
-Ask your agent to call `byle_create_application` with the app name and environment. The following examples use synthetic values.
+Private MCP calls change the live configuration. Ask your agent to call `byle_create_application` only after you approve the application name and live environment. Confirm each webhook destination separately. The examples below illustrate request formats with synthetic values. Do not submit them to the hosted service.
 
 ```json
 {
   "name": "Example Store",
-  "environment": "sandbox",
+  "environment": "live",
   "idempotencyKey": "d58e5567-bb59-45e0-b929-da24e34a07e0"
 }
 ```
@@ -85,7 +84,7 @@ For a previously removed hostname, MCP requires a token issued after removal and
 
 ```json
 {
-  "environment": "sandbox",
+  "environment": "live",
   "hostname": "hooks.example.com",
   "idempotencyKey": "74ff1bd6-beab-4b02-a55a-7ec3a11947a5"
 }
@@ -95,7 +94,7 @@ For a previously removed hostname, MCP requires a token issued after removal and
 
 ```json
 {
-  "environment": "sandbox",
+  "environment": "live",
   "appId": "c9a982e1-2ea4-445b-9cba-f0e89fc550f5",
   "url": "https://hooks.example.com/webhooks/byle",
   "idempotencyKey": "664d1db4-c4d5-47c9-9000-bc35f04a0412"
@@ -111,7 +110,7 @@ Revoking the app’s API key or changing the webhook in the dashboard cancels an
 If you used MCP, use the API key you collected for that app. Otherwise, add an application in the owner dashboard and copy its one-time key. Save the following settings in your app backend’s secret store.
 
 ```dotenv
-GATEWAY_URL=https://payments.your-domain.com
+GATEWAY_URL=https://live-payment.byle.me
 GATEWAY_KEY=bg_your_application_secret
 ```
 
@@ -163,7 +162,7 @@ The gateway operator must configure a stable, random `WEBHOOK_ENCRYPTION_KEY` on
 
 If you already [set up the webhook with MCP](#set-up-a-webhook-with-mcp), skip to step 5. Saving the same URL in the dashboard rotates the signing secret.
 
-1. In the intended Live or Sandbox dashboard, open **API keys → Webhook allowlist → Add hostname**. The same control is available inside **Keys & webhooks**. If the hostname is already listed, go to step 3.
+1. In the Live dashboard, open **API keys → Webhook allowlist → Add hostname**. The same control is available inside **Keys & webhooks**. If the hostname is already listed, go to step 3.
 2. Enter only the public hostname, such as `hooks.example.com`. Omit the scheme, port, path and wildcards. Each subdomain needs its own entry. All DNS answers must be public.
 3. Under **API keys → Keys & webhooks** for the receiving app, save the full URL, such as `https://hooks.example.com/webhooks/byle`. Use HTTPS on port 443 without redirects.
 4. Save the one-time `whsec_...` secret as `GATEWAY_WEBHOOK_SECRET` in the receiving app’s backend.
@@ -247,8 +246,8 @@ The gateway automatically checks pending/creating payments. It does not regenera
 
 ## 6. Test the complete flow
 
-Use separate sandbox credentials/deployment/database. Create a payment from your app, open hosted checkout, simulate payment in MyanMyanPay’s merchant dashboard, verify a signed callback, watch gateway status become SUCCESS, and confirm your app receives a signed notification and fulfills exactly once. Replay a notification to test deduplication. Temporarily return 503 from your app endpoint, restore it, and verify retry recovery.
+Use a disposable local database, a mock provider and synthetic orders. Point your app at your local API. Open the local checkout, simulate a signed provider callback, watch status become SUCCESS and confirm that your app receives a signed notification and fulfills exactly once. Replay the notification to test deduplication. Temporarily return 503 from the local webhook endpoint, restore it and verify retry recovery.
 
-Only after this passes should you configure live credentials in a separate deployment and perform a controlled live transaction. The automated local mock test cannot establish merchant connectivity or approval.
+Never run these tests against the live gateway or scan a test QR with a banking app. Mock tests cannot establish merchant connectivity or approval.
 
 Hosted checkout uses the supplied MMQR logo unchanged, attribution below the unmodified QR payload, a server-anchored 15-minute display timer and a PNG download. Refresh and visibility recovery only fetch the same capability URL; they never create payments. Cached display data is scoped to the checkout token in session storage and QR display waits for current server verification. Closing or timing out the display is not cancellation.

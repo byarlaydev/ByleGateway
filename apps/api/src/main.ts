@@ -30,13 +30,14 @@ import {
 } from "./mcp-apps";
 import { assertSame, equal, hash, paymentInput, publicHttpsOrigin, verifyCallback } from "./rules";
 import { provider, providerMode, upstream, providerReference, gatewayReference } from "./provider";
-import { checkout, event, find, reconcile, uuid } from "./payments";
+import { cancelPayment, checkout, event, find, reconcile, uuid } from "./payments";
 import { startWorker } from "./worker";
 import { claimWebhookSecret, mcpWebhook, webhookClaimable } from "./mcp-webhooks";
 import { seal, approveWebhookUrl, generateWebhookSecret } from "./webhooks";
 import { listWebhookHosts, changeWebhookHost } from "./webhook-hosts";
 import { beginMfa, changeMfa, enableMfa, mfaStatus, verifyOwnerMfa } from "./mfa";
 import { auditLog, recentAudit } from "./audit";
+import { telegramSettings, saveTelegram, testTelegram } from "./telegram";
 const owner = (req: Request) => {
   if (
     !process.env.OWNER_TOKEN ||
@@ -156,6 +157,7 @@ class GatewayController {
     @Req() req: Request, @Param("action") action: string, @Body() body: Record<string, unknown>,
   ) {
     owner(req);
+    if (process.env.NODE_ENV === "production") throw new NotFoundException();
     return sandboxSession(
       action, req.headers["x-credential-version"], req.headers["x-owner-session"], body,
     );
@@ -200,6 +202,28 @@ class GatewayController {
   ) {
     owner(req);
     return changeMfa("recovery", body?.code);
+  }
+  @Get("admin/telegram") async telegram(@Req() req: Request) {
+    owner(req);
+    return telegramSettings();
+  }
+  @Post("admin/telegram") @HttpCode(200) async saveTelegramSettings(
+    @Req() req: Request, @Body() body: Record<string, unknown>,
+  ) {
+    owner(req);
+    return saveTelegram(body);
+  }
+  @Delete("admin/telegram") async disconnectTelegram(
+    @Req() req: Request, @Body() body: Record<string, unknown>,
+  ) {
+    owner(req);
+    return saveTelegram(body, true);
+  }
+  @Post("admin/telegram/test") @HttpCode(200) async sendTelegramTest(
+    @Req() req: Request, @Body() body: Record<string, unknown>,
+  ) {
+    owner(req);
+    return testTelegram(body?.version);
   }
   @Get("admin/audit") async audit(@Req() req: Request) {
     owner(req);
@@ -696,6 +720,12 @@ class GatewayController {
     @Param("id") id: string,
   ) {
     return checkout(await reconcile(id, await appAuth(req)));
+  }
+  @Post("v1/payments/:id/cancel") @HttpCode(200) async cancel(
+    @Req() req: Request,
+    @Param("id") id: string,
+  ) {
+    return checkout(await cancelPayment(id, await appAuth(req)));
   }
   @Post("admin/payments/:id/refresh") @HttpCode(200) async adminRefresh(
     @Req() req: Request,

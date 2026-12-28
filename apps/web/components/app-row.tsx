@@ -10,9 +10,7 @@ import {
   Key, Prohibit, ShieldCheck, Trash, WebhooksLogo,
 } from "@phosphor-icons/react";
 import { Modal, Status } from "./controls";
-import { EnvironmentSwitch } from "./environment-switch";
 import { webhookHostname } from "./webhook-allowlist";
-import type { Environment } from "../lib/workspace";
 import type { App } from "./models";
 
 export function AppIcon({ name }: { name: string }) {
@@ -25,7 +23,6 @@ type AppRowProps = {
   app: App;
   focused: boolean;
   modeLabel: string;
-  environment: Environment | null;
   metadata: string;
   transactionCount: string;
   busy: boolean;
@@ -41,7 +38,7 @@ type AppRowProps = {
 };
 
 export function AppRow({
-  app, focused, modeLabel, environment, metadata, transactionCount, busy, onOpen, onRevoke,
+  app, focused, modeLabel, metadata, transactionCount, busy, onOpen, onRevoke,
   onDelete, onClaim, onAllowlist, onCopy, onChange, onSecret, api,
 }: AppRowProps) {
   const inputId = useId();
@@ -153,10 +150,6 @@ export function AppRow({
           )}
           <Status status={app.active ? "ACTIVE" : "REVOKED"} />
         </div>
-        {!focused && app.appRef && environment && (
-          <EnvironmentSwitch fromList name={app.name} current={environment}
-            scope={{ ref: app.appRef, home: environment }} />
-        )}
         <Menu>
           <MenuButton className="icon-button app-menu" aria-label={"More actions for " + app.name}
             title="More actions" disabled={locked}>
@@ -176,7 +169,6 @@ export function AppRow({
           <span>Created {metadata}</span>
         </div>
       </div>
-      {app.appRef === null && <p>Use a unique app name to match environments.</p>}
       {app.active && (app.key_claimable || app.webhook_secret_claimable) && (
         <div className="app-claims">
           {app.key_claimable && <button className="primary" disabled={locked} onClick={() => onClaim("key")}>
@@ -203,7 +195,7 @@ export function AppRow({
               ? (app.active ? "The current key will stop working immediately. Update your app with the new key."
                 : "This will restore API access and generate a new key.")
               : pending === "disable"
-                ? "Future notifications will stop. Queued deliveries keep their original destination and secret."
+                ? "Future webhook deliveries will stop. Queued deliveries keep their original destination and secret."
                 : "Save the new signing secret in your app. Queued deliveries keep their original destination and secret."}
           </p>
           {pending === "save" && <code className="endpoint-preview">{url.trim()}</code>}

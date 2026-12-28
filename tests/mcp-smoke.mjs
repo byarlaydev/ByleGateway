@@ -1,11 +1,11 @@
-// Usage: node tests/mcp-smoke.mjs https://gateway.byle.me/mcp
+// Usage: node tests/mcp-smoke.mjs https://live-gateway.byle.me/mcp
 // No credentials or real order data. Never call a payment endpoint.
 import assert from "node:assert/strict";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
 const endpoint = new URL(process.argv[2] || "http://127.0.0.1:3000/mcp");
 const expected = new Map([
-  ["https://gateway.byle.me", "https://payment.byle.me"],
+  ["https://gateway.byle.me", "https://live-payment.byle.me"],
   ["https://live-gateway.byle.me", "https://live-payment.byle.me"],
   ["http://127.0.0.1:3000", "http://127.0.0.1:4000"],
 ]);
@@ -24,7 +24,8 @@ try {
     return result.structuredContent;
   };
   const guide = await call("byle_get_integration_guide");
-  assert.equal(guide.webOrigin, endpoint.origin);
+  const canonical = endpoint.origin === "https://gateway.byle.me" ? "https://live-gateway.byle.me" : endpoint.origin;
+  assert.equal(guide.webOrigin, canonical);
   assert.equal(guide.apiOrigin, expected.get(endpoint.origin) ?? endpoint.origin);
   assert.ok(guide.guide.includes("GATEWAY_URL=" + guide.apiOrigin + "\n"));
   const sample = await call("byle_get_code_example", { example: "webhook" });
@@ -45,7 +46,7 @@ try {
   assert.ok(resource.contents[0].text.includes("PAYMENT POWERED BY MYANMYANPAY"));
   const prompt = await client.getPrompt({ name: "byle_integrate_mmqr" });
   const instructions = prompt.messages[0].content.text;
-  assert.ok(instructions.includes(endpoint.href));
+  assert.ok(instructions.includes(canonical + "/mcp"));
   assert.ok(instructions.includes("GATEWAY_URL=" + guide.apiOrigin + "\n"));
   for (const tool of tools) assert.ok(instructions.includes(tool.name));
   assert.ok(guide.guide.includes("POST /v1/payments"));

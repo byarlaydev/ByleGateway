@@ -59,3 +59,16 @@ export const historyDays = "365";
 export function defaultRange(page: string) {
   return page === "Transactions" ? historyDays : "30";
 }
+
+// A retired dashboard is a navigation entry only. Never carry its app,
+// payment, sign-in or search parameters into a live workspace.
+export function liveDashboardTarget(
+  host: string | null,
+  workspace: Environment | null,
+  target: NonNullable<ReturnType<typeof parseDashboardTarget>>,
+) {
+  if (environmentForHost(host) !== "sandbox" && workspace !== "sandbox" &&
+      target.scope?.home !== "sandbox") return null;
+  return "https://" + gateways.live.host +
+    (target.scope ? "/" : dashboardPath(target.view === "transactions", target.view === "keys"));
+}

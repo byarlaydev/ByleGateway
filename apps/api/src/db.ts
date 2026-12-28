@@ -97,6 +97,23 @@ CREATE TABLE IF NOT EXISTS sandbox_sessions (
 );
 CREATE INDEX IF NOT EXISTS sandbox_sessions_owner_idx ON sandbox_sessions(owner_hash);
 CREATE INDEX IF NOT EXISTS sandbox_sessions_expiry_idx ON sandbox_sessions(expires_at);
-INSERT INTO gateway_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS telegram_settings (
+ id integer PRIMARY KEY CHECK(id=1), version integer NOT NULL DEFAULT 0,
+ enabled boolean NOT NULL DEFAULT false, token_sealed text, chat_id text,
+ statuses text[] NOT NULL DEFAULT ARRAY['SUCCESS','REFUNDED','FAILED','EXPIRED','CANCELLED'],
+ last_test_at timestamptz, retry_at timestamptz,
+ CHECK (NOT enabled OR (token_sealed IS NOT NULL AND chat_id IS NOT NULL))
+);
+INSERT INTO telegram_settings(id) VALUES(1) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS telegram_deliveries (
+ event_id uuid PRIMARY KEY REFERENCES payment_events(id) ON DELETE CASCADE,
+ settings_version integer NOT NULL, state text NOT NULL DEFAULT 'PENDING'
+   CHECK(state IN ('PENDING','DELIVERED','FAILED','CANCELLED')),
+ attempts integer NOT NULL DEFAULT 0, next_attempt_at timestamptz NOT NULL DEFAULT now(),
+ lease_id uuid, lease_until timestamptz, last_error text, delivered_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS telegram_due_idx ON telegram_deliveries(next_attempt_at) WHERE state='PENDING';
+CREATE INDEX IF NOT EXISTS telegram_version_idx ON telegram_deliveries(settings_version,delivered_at DESC);
+INSERT INTO gateway_migrations(version) VALUES(1),(2),(3),(4),(5),(6),(7),(8),(9),(10) ON CONFLICT DO NOTHING;
 CREATE INDEX IF NOT EXISTS payments_created_idx ON payments(created_at DESC);
 `;

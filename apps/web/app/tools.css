@@ -207,7 +207,7 @@
 }
 .app-main {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 6px 14px;
   align-items: center;
 }
@@ -271,11 +271,8 @@
 .app-meta button:hover {
   text-decoration: underline;
 }
-.app-main .environment-switch {
-  grid-area: 1 / 3 / 3;
-}
 .app-menu {
-  grid-area: 1 / 4 / 3;
+  grid-area: 1 / 3 / 3;
   border: 1px solid var(--line);
   width: 40px;
   height: 40px;
@@ -628,7 +625,6 @@ pre {
     padding: 14px;
   }
   .app-main {
-    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 12px 10px;
   }
   .app-main .app-icon {
@@ -657,12 +653,6 @@ pre {
   .app-meta code {
     flex-basis: 100%;
     font-size: 13px;
-  }
-  .app-main .environment-switch {
-    grid-area: 3 / 1 / auto / -1;
-  }
-  .app-main .environment-switch > * {
-    flex: 1;
   }
   .app-tools,
   .app-claims,
@@ -891,9 +881,6 @@ pre {
   overflow-wrap: anywhere;
   font: 13px/1.5 ui-monospace, monospace;
 }
-.app-identity .environment-switch {
-  margin-left: auto;
-}
 .app-sections {
   gap: 24px;
   border-bottom: 1px solid var(--line);
@@ -958,16 +945,6 @@ pre {
   }
   .app-origin {
     font-size: 11px;
-  }
-  .app-identity .environment-switch {
-    margin: 6px 0 0;
-    width: 100%;
-  }
-  .app-identity .environment-switch > * {
-    flex: 1;
-  }
-  .environment-switch > * {
-    min-height: 38px;
   }
   .app-sections {
     gap: 12px;

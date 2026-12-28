@@ -8,13 +8,9 @@ import type { Environment } from "../lib/workspace";
 export default function Login({
   environment,
   afterLogin,
-  shared,
-  returning,
 }: {
   environment: Environment | null;
   afterLogin: string;
-  shared: boolean;
-  returning: boolean;
 }) {
   const [password, setPassword] = useState(""),
     [code, setCode] = useState(""),
@@ -66,15 +62,10 @@ export default function Login({
           <h1>{mfaRequired ? "Verify your sign-in" : "Sign in to your gateway."}</h1>
           <p>
             {mfaRequired
-              ? shared ? "Enter your Live authenticator code or an unused Live recovery code."
-                : "Enter your 6-digit authenticator code or an unused recovery code."
-              : returning ? "Sign in with your Live owner account to continue to Sandbox."
-              : shared ? "Sign in once to access Live and Sandbox."
-              : environment === "sandbox"
-                ? "Use your owner password to access test payments and API keys."
-                : environment === "live"
-                  ? "Access live transactions, API keys and webhooks with your owner password."
-                  : "Use your owner password to access payments and API keys."}
+              ? "Enter your 6-digit authenticator code or an unused recovery code."
+              : environment === "live"
+                ? "Access live transactions, API keys and webhooks with your owner password."
+                : "Use your owner password to access payments and API keys."}
           </p>
           <form onSubmit={submit}>
             {mfaRequired ? (

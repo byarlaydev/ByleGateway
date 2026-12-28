@@ -44,12 +44,10 @@ import { gatewayApiOrigin, integrationGuide, integrationPrompt } from "../lib/in
 import { McpSetup } from "./mcp-setup";
 import { McpApps } from "./mcp-apps";
 import { WebhookAllowlist } from "./webhook-allowlist";
-import { EnvironmentSwitch } from "./environment-switch";
+import { TelegramSettings } from "./telegram-settings";
 import {
   dashboardPath,
   defaultRange,
-  environmentForHost,
-  gateways,
   historyDays,
   type AppScope,
 } from "../lib/workspace";
@@ -116,10 +114,8 @@ export default function Dashboard({
   now,
   initialPage,
   initialScope: scope,
-  delegated,
 }: {
   now: number;
-  delegated: boolean;
   initialScope?: AppScope;
   initialPage: "Overview" | "Transactions" | "API keys";
 }) {
@@ -363,7 +359,7 @@ const response = await fetch(
 );
 if (!response.ok) throw new Error('Payment request failed');
 const payment = await response.json();`;
-  const backToApps = scope ? "https://" + gateways[scope.home].host + dashboardPath(false, true) : "";
+  const backToApps = dashboardPath(false, true);
   if (!report)
     return (
       <main className="centered">
@@ -393,15 +389,15 @@ const payment = await response.json();`;
     );
 
   const { apps, configured, total, mode, payments } = report;
-  const environment = gatewayOrigin ? environmentForHost(new URL(gatewayOrigin).host) : null;
+  const live = configured && mode === "live";
+  const modeLabel = live ? "Live" : "this gateway";
   function openTransactions(app: App) {
-    if (!scope && app.appRef && environment && environment === mode) {
-      window.location.assign(dashboardPath(true, false, { ref: app.appRef, home: environment }));
+    if (!scope && app.appRef && live) {
+      window.location.assign(dashboardPath(true, false, { ref: app.appRef, home: "live" }));
     } else {
       navigate("Transactions", { app: app.id });
     }
   }
-  const modeLabel = mode === "live" ? "Live" : mode === "sandbox" ? "Sandbox" : "Setup required";
 
   const sidebar = (
     <>
@@ -437,9 +433,9 @@ const payment = await response.json();`;
         <button className="provider" onClick={() => navigate("Settings")}>
           <CreditCard />
           <span>
-            MyanMyanPay<small>{configured ? "Provider configured" : "Setup required"}</small>
+            MyanMyanPay<small>{live ? "Provider configured" : "Setup required"}</small>
           </span>
-          <i className={configured ? "configured" : ""} />
+          <i className={live ? "configured" : ""} />
         </button>
         <div className="owner">
           <UserCircle weight="duotone" />
@@ -502,8 +498,8 @@ const payment = await response.json();`;
             <Brand />
           </div>
           <div className="top-actions">
-            <span className={"badge " + (mode === "live" ? "green" : "yellow")}>
-              <i />{modeLabel}
+            <span className={"badge " + (live ? "green" : "yellow")}>
+              <i />{live ? "Live" : "Setup required"}
             </span>
             <button
               title="Integration guide"
@@ -538,9 +534,6 @@ const payment = await response.json();`;
                     {apiOrigin} <Copy />
                   </button>
                 </div>
-                {environment && environment === mode && (
-                  <EnvironmentSwitch current={environment} name={apps[0].name} scope={scope} transactions={!keys} />
-                )}
               </div>
               <nav className="app-sections" aria-label="App sections">
                 <button aria-current={keys ? "page" : undefined} onClick={() => navigate("API keys")}>
@@ -881,11 +874,7 @@ const payment = await response.json();`;
                   <h2>
                     Connected apps <span className="count">{apps.length}</span>
                   </h2>
-                  <p>
-                    {apps.some(a => a.appRef)
-                      ? "Select an environment to view app details. Payment routing stays the same."
-                      : "Select an app to see its transactions. Open the actions menu to manage its key."}
-                  </p>
+                  <p>Select an app to see its transactions. Open the actions menu to manage its key.</p>
                 </div>
               </div>}
               {apps.length === 0 && (
@@ -903,7 +892,6 @@ const payment = await response.json();`;
                   app={a}
                   focused={Boolean(scope)}
                   modeLabel={modeLabel}
-                  environment={environment === mode ? environment : null}
                   metadata={when(a.created_at)}
                   transactionCount={transactionCount(a)}
                   busy={busy}
@@ -933,7 +921,7 @@ const payment = await response.json();`;
               <McpSetup origin={gatewayOrigin} copy={copy} />
               <McpApps
                 origin={gatewayOrigin}
-                environment={environment ? gateways[environment].label : modeLabel}
+                environment={modeLabel}
                 copy={copy}
                 api={api}
                 onToken={(token, expiresAt) => showSecret("MCP", token, expiresAt)}
@@ -1026,12 +1014,13 @@ const payment = await response.json();`;
             </section>
           )}
           {page === "Settings" && <SetupChecklist />}
+          {page === "Settings" && <TelegramSettings api={api} />}
           {page === "Settings" && (
             <section className="panel settings">
               <div className="card-heading">
                 <div>
                   <h2>Gateway configuration</h2>
-                  <p>Credentials stay on the server, in your environment file.</p>
+                  <p>MyanMyanPay credentials stay on the server.</p>
                 </div>
                 <GearSix size={24} />
               </div>
@@ -1043,7 +1032,7 @@ const payment = await response.json();`;
                 ["Provider", "MyanMyanPay · MMQR"],
                 [
                   "Provider connection",
-                  configured ? "Credentials configured" : "Credentials required",
+                  live ? "Live credentials configured" : "Live setup required",
                 ],
                 ["Currency", "MMK · whole kyat"],
                 ["Timezone", "Asia/Yangon"],
@@ -1053,29 +1042,24 @@ const payment = await response.json();`;
                   <strong>{value}</strong>
                 </div>
               ))}
-              <div className="setup-note">
+              {!live && <div className="setup-note">
                 <ShieldCheck size={22} />
                 <p>
-                  Set MyanMyanPay credentials and your provider API URL in <code>.env</code>, then
+                  Set your live MyanMyanPay credentials and provider API URL in <code>.env</code>, then
                   restart. Configure the callback URL as <code>PUBLIC_API_URL/webhooks/mmpay</code>.
                   See the README for deployment instructions.
                 </p>
-              </div>
+              </div>}
             </section>
           )}
-          {page === "Settings" && (delegated ? (
-            <section className="panel mfa-settings">
-              <h2>Two-factor authentication</h2>
-              <p>Live and Sandbox share one sign-in. Manage your authenticator and recovery codes in Live settings.</p>
-            </section>
-          ) : <MfaSettings />)}
+          {page === "Settings" && <MfaSettings />}
           {page === "Settings" && <AuditLog />}
         </main>
       </div>
       {allowlistFor !== null && (
         <WebhookAllowlist
           apps={apps}
-          environment={mode === "unconfigured" ? "this gateway" : modeLabel}
+          environment={modeLabel}
           suggested={allowlistFor}
           api={api}
           onClose={() => setAllowlistFor(null)}

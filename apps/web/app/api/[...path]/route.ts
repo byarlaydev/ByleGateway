@@ -35,6 +35,9 @@ async function handler(
       status,
       headers: { "Cache-Control": "no-store" },
     });
+  if (process.env.NODE_ENV === "production" &&
+      (environmentForHost(req.headers.get("host")) === "sandbox" || ssoWorkspace() === "sandbox"))
+    return json({ message: "This workspace has been retired." }, 410);
   if (req.method !== "GET" && !sameOrigin(req))
     return json({ message: "Invalid origin" }, 403);
   try {
@@ -116,7 +119,10 @@ async function handler(
       req.method === "DELETE" && /^admin\/apps\/[a-f0-9-]{36}$/.test(route);
     const webhookHosts = route === "admin/webhook-hosts" &&
       ["GET", "POST", "DELETE"].includes(req.method);
+    const telegram = route === "admin/telegram" && ["GET", "POST", "DELETE"].includes(req.method);
     if (!(
+      telegram ||
+      (route === "admin/telegram/test" && req.method === "POST") ||
       webhookHosts ||
       (route === "admin/mcp-tokens" && ["GET", "POST"].includes(req.method)) ||
       (req.method === "DELETE" && /^admin\/mcp-tokens\/[a-f0-9-]{36}$/.test(route)) ||
@@ -169,7 +175,7 @@ async function handler(
         method: req.method,
         headers,
         redirect: "error",
-        body: req.method === "POST" || deletingApp || (webhookHosts && req.method === "DELETE")
+        body: req.method === "POST" || deletingApp || ((telegram || webhookHosts) && req.method === "DELETE")
           ? await req.text()
           : undefined,
         cache: "no-store",

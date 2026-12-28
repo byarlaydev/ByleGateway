@@ -11,6 +11,7 @@ The NestJS origin is the API base URL. Requests/responses are JSON unless stated
 | POST   | `/v1/payments`             | Create or return the existing app/order pair (201) |
 | GET    | `/v1/payments/:id`         | Read stored payment (200)                          |
 | POST   | `/v1/payments/:id/refresh` | Reconcile through provider (200)                   |
+| POST   | `/v1/payments/:id/cancel`  | Request cancellation and return the verified status (200) |
 
 Create body:
 
@@ -56,6 +57,10 @@ The Next.js checkout is `/checkout/:token`, polling through `/api/checkout/:toke
 | DELETE | `/admin/webhook-hosts`         | Remove a dashboard entry with the same JSON body                                                          |
 | POST   | `/admin/apps/:id/webhook`      | Body `{ "url": "https://your-app.com/webhooks/byle" }`; return one-time signing secret                    |
 | POST   | `/admin/payments/:id/refresh`  | Owner reconciliation                                                                                      |
+| GET    | `/admin/telegram`              | Read owner notification settings and delivery health. The token is never returned. |
+| POST   | `/admin/telegram`              | Save version, enabled, chatId, statuses and an optional replacement token. |
+| DELETE | `/admin/telegram`              | Disconnect the saved version and cancel its pending notifications. |
+| POST   | `/admin/telegram/test`         | Send a test message to the saved destination for this version. |
 | GET    | `/admin/payments/:id/events`   | Latest 200 timeline events and all delivery summaries                                                     |
 | POST   | `/admin/deliveries/:id/resend` | Requeue original event with original destination/secret; 409 while leased                                 |
 
@@ -83,7 +88,7 @@ Deleting an app requires an exact, case-sensitive name match (400 on mismatch). 
 
 `overview` returns `{apps,payments,summary,total,page,limit,activity,configured,mode}`. Summary (`total`, `successful`, `volume`, `pending`) covers **all** records in the selected app/date period. Search, status, and attention apply to the table/count/export, leaving summary cards consistent with the selected app/date period. Activity contains seven chronological collected-volume buckets spanning that period. Paging sorts by creation timestamp and ID. CSV uses a consistent database snapshot and a keyset cursor. Cells are quoted and formula-leading values are neutralized.
 
-`mode` is `unconfigured`, `sandbox`, or `live`, reflecting credential presence and sandbox inference from provider keys; `configured` means required values are present, not that the provider accepted them. Setup checks explicitly distinguish configuration presence from a verified callback. Callback history proves a signed request was received in that deployment; it does not prove merchant approval or successful order fulfillment.
+The hosted gateway serves live payments only. The diagnostic `mode` field describes the configured provider credentials. It can report `live`, `unconfigured` for missing credentials or `sandbox` for test credentials. Never reuse test credentials in production. A true `configured` value only indicates that required values are present. A verified callback confirms receipt of a signed request in that deployment. It cannot establish merchant approval or successful order fulfillment.
 
 ## Notifications
 

@@ -8,12 +8,13 @@ import { examples } from "../apps/web/lib/mcp/examples";
 import { deliverySignature } from "../apps/api/src/webhooks";
 import { paymentInput, assertSame } from "../apps/api/src/rules";
 
-const sandbox = "https://gateway.byle.me";
+const legacy = "https://gateway.byle.me";
+const local = "http://127.0.0.1:3000";
 const live = "https://live-gateway.byle.me";
-const url = sandbox + "/mcp";
+const url = live + "/mcp";
 const guideTool = "byle_get_integration_guide";
 
-async function connect(origin = sandbox) {
+async function connect(origin = live) {
   const client = new Client({ name: "byle-contract-test", version: "1.0.0" });
   const endpoint = new URL(origin + "/mcp");
   await client.connect(
@@ -60,7 +61,7 @@ test("MCP client discovers only implementation tools, public resources and the s
     ["byle_integrate_mmqr"],
   );
   const { messages } = await client.getPrompt({ name: prompts[0].name });
-  const prompt = integrationPrompt(sandbox);
+  const prompt = integrationPrompt(live);
   assert.deepEqual(messages[0].content, { type: "text", text: prompt });
   for (const { name } of tools) assert.ok(prompt.includes(name), name);
   for (const name of scenario.options) assert.ok(prompt.includes('"' + name + '"'), name);
@@ -78,18 +79,18 @@ test("MCP client discovers only implementation tools, public resources and the s
 });
 
 test("concurrent MCP requests keep the correct API and logo origins", async (t) => {
-  const clients = await Promise.all([connect(sandbox), connect(live)]);
+  const clients = await Promise.all([connect(local), connect(live), connect(legacy)]);
   t.after(async () => {
     await Promise.all(clients.map((c) => c.close()));
   });
   await Promise.all(
     Array.from({ length: 8 }, async (_, i) => {
-      const { structuredContent: result } = await clients[i % 2].callTool({
+      const { structuredContent: result } = await clients[i % clients.length].callTool({
         name: guideTool,
         arguments: {},
       });
-      const web = i % 2 ? live : sandbox;
-      const api = i % 2 ? "https://live-payment.byle.me" : "https://payment.byle.me";
+      const web = i % clients.length === 0 ? local : live;
+      const api = web === local ? "http://127.0.0.1:4000" : "https://live-payment.byle.me";
       assert.equal(result?.apiOrigin, api);
       assert.equal(result?.webOrigin, web);
       assert.ok(String(result?.guide).includes("GATEWAY_URL=" + api + "\n"));
@@ -269,7 +270,7 @@ test("MCP HTTP rejects invalid origins, credentials, unexpected hosts, large req
       new Request(url + suffix, {
         method: "POST",
         headers: {
-          host: "gateway.byle.me",
+          host: "live-gateway.byle.me",
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
           ...headers,
@@ -285,7 +286,7 @@ test("MCP HTTP rejects invalid origins, credentials, unexpected hosts, large req
   assert.equal((await post({}, "{")).status, 400);
   for (const method of ["GET", "DELETE"]) {
     const run = method === "GET" ? GET : DELETE;
-    const res = await run(new Request(url, { method, headers: { host: "gateway.byle.me" } }));
+    const res = await run(new Request(url, { method, headers: { host: "live-gateway.byle.me" } }));
     assert.equal(res.status, 405);
     assert.equal(res.headers.get("allow"), "POST");
   }
@@ -304,7 +305,7 @@ test("MCP request limit resets each minute and leaves other addresses available"
     POST(
       new Request(url, {
         method: "POST",
-        headers: { host: "gateway.byle.me", "x-forwarded-for": ip },
+        headers: { host: "live-gateway.byle.me", "x-forwarded-for": ip },
       }),
     );
   for (let i = 0; i < 180; i++) assert.notEqual((await send()).status, 429);

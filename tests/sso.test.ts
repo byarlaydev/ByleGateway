@@ -23,6 +23,18 @@ function workspace(role = "") {
   process.env.OWNER_PASSWORD = "test-credentials-only";
 }
 
+test("production disables delegated sign-in and blocks the old dashboard API", async () => {
+  const original = process.env;
+  try {
+    process.env = { ...original, NODE_ENV: "production" };
+    workspace("live");
+    assert.equal((await GET(request(liveOrigin + "/sso/authorize"), ctx("authorize"))).status, 410);
+    assert.equal((await POST(request(liveOrigin + "/sso/session", auth, {}), ctx("session"))).status, 410);
+    assert.equal((await proxy(request(sandboxOrigin + "/api/session", { origin: sandboxOrigin }, {}),
+      { params: Promise.resolve({ path: ["session"] }) })).status, 410);
+  } finally { process.env = original; }
+});
+
 test("SSO routes are disabled by default and never accept a different workspace or host", async () => {
   workspace();
   const start = sandboxOrigin + "/sso/start";

@@ -13,6 +13,8 @@ export function gatewayReference(id: string) {
   return id.toLowerCase();
 }
 export function provider() {
+  if (process.env.NODE_ENV === "production" && providerMode() === "sandbox")
+    throw new ServiceUnavailableException("The deployed gateway requires live MyanMyanPay credentials.");
   const {
     MMPAY_APP_ID: appId,
     MMPAY_PUBLISHABLE_KEY: publishableKey,

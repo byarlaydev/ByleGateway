@@ -60,8 +60,8 @@ export function createAppServer(
     title: "Create a Byle application and API key",
     description: `Create a new app in ${mode} only on explicit owner request. Generates one API key for the owner to reveal in the dashboard. Returns only app metadata and the dashboard link. Reuse the same idempotencyKey on every retry. Cannot rotate or retrieve keys.`,
     annotations,
-    inputSchema: input,
-    outputSchema: output,
+    inputSchema: input.extend({ environment: z.literal(mode) }),
+    outputSchema: output.extend({ environment: z.literal(mode) }),
   }, async (args) => {
     if (args.environment !== mode)
       return failure(`This connection is for ${mode}. Use the requested environment's endpoint and token.`);
@@ -111,8 +111,8 @@ function registerWebhookTools(server: McpServer, origin: string, mode: Environme
     title: "Allow a public webhook hostname",
     description: `Allow an exact public hostname for every app in ${mode}. Only use an owner-approved hostname. Cannot remove hosts or change existing app URLs.`,
     annotations,
-    inputSchema: addHost,
-    outputSchema: hostResult,
+    inputSchema: addHost.extend({ environment: z.literal(mode) }),
+    outputSchema: hostResult.extend({ environment: z.literal(mode) }),
   }, async (args) => {
     if (args.environment !== mode) return mismatch();
     try {
@@ -130,8 +130,8 @@ function registerWebhookTools(server: McpServer, origin: string, mode: Environme
     title: "Configure a new application's webhook",
     description: `Set the initial webhook for an app created by this token in ${mode}. Use byle_add_webhook_host first. A signing secret is generated for owner pickup. Cannot expose, replace or rotate a secret.`,
     annotations,
-    inputSchema: configure,
-    outputSchema: webhookResult.extend({ dashboardUrl: z.url(), nextStep: z.string() }),
+    inputSchema: configure.extend({ environment: z.literal(mode) }),
+    outputSchema: webhookResult.extend({ environment: z.literal(mode), dashboardUrl: z.url(), nextStep: z.string() }),
   }, async (args) => {
     if (args.environment !== mode) return mismatch();
     const url = new URL(args.url);

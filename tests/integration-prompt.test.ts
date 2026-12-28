@@ -4,7 +4,7 @@ import { integrationGuide, integrationPrompt } from "../apps/web/lib/integration
 
 test("the integration prompt uses the matching MCP endpoint and payment API", () => {
   for (const [web, api] of [
-    ["https://gateway.byle.me", "https://payment.byle.me"],
+    ["http://127.0.0.1:3000", "http://127.0.0.1:4000"],
     ["https://live-gateway.byle.me", "https://live-payment.byle.me"],
     ["https://gateway.example.org", "https://gateway.example.org"],
   ]) {
@@ -38,7 +38,8 @@ test("the standalone guide contains the integration contract without credentials
     "order_id",
     "orderId",
     "REFUNDED",
-    "merchant sandbox",
+    "mock payment provider",
+    "Do not create real payments",
     "PAYMENT POWERED BY MYANMYANPAY",
     "Download QR",
     "15-minute countdown",
@@ -46,4 +47,16 @@ test("the standalone guide contains the integration contract without credentials
   ])
     assert.ok(prompt.includes(contract), contract);
   assert.ok(!/bg_[a-f0-9]{32,}|whsec_[a-f0-9]{32,}|OWNER_TOKEN/.test(prompt));
+});
+
+test("legacy documentation only publishes Live links and keeps test credentials out of Live", () => {
+  for (const origin of ["https://gateway.byle.me", "https://payment.byle.me"]) {
+    for (const text of [integrationPrompt(origin), integrationGuide(origin)]) {
+      assert.match(text, /https:\/\/live-gateway\.byle\.me\/mcp/);
+      assert.match(text, /GATEWAY_URL=https:\/\/live-payment\.byle\.me\n/);
+      assert.doesNotMatch(text, /https:\/\/(gateway|payment)\.byle\.me|sandbox/i);
+      assert.match(text, /never reuse (a )?test/i);
+      assert.match(text, /do not create real payments/i);
+    }
+  }
 });
