@@ -93,11 +93,17 @@ export async function testTelegram(version: unknown, send = sendTelegram) {
 
 // Run inside the same transaction as a verified payment transition. No chat
 // credentials, checkout tokens or provider payloads go into the outbox.
-export async function queueTelegram(client: Pick<typeof db, "query">, eventId: string, status: string) {
-  if (!live() || !allStatuses.includes(status)) return;
+export async function queueTelegram(
+  client: Pick<typeof db, "query">,
+  changes: {id: string; status: string}[],
+) {
+  if (!live()) return;
   await client.query(`INSERT INTO telegram_deliveries(event_id,settings_version)
-    SELECT $1,version FROM telegram_settings WHERE id=1 AND enabled AND $2=ANY(statuses)
-    FOR SHARE ON CONFLICT(event_id) DO NOTHING`, [eventId, status]);
+    SELECT e.id,s.version FROM telegram_settings s
+    CROSS JOIN unnest($1::uuid[],$2::text[]) e(id,status)
+    WHERE s.id=1 AND s.enabled AND e.status=ANY(s.statuses)
+    FOR SHARE OF s ON CONFLICT(event_id) DO NOTHING`,
+    [changes.map(e => e.id), changes.map(e => e.status)]);
 }
 
 export function telegramMessage(row: { app: string; order_id: string; amount: string; status: string; created_at: Date }) {

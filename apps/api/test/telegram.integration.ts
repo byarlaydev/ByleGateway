@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { Pool } from "pg";
+import { mock } from "node:test";
+import { Client, Pool } from "pg";
 import { db, schema } from "../src/db";
 import { cancelPayment, event, reconcile } from "../src/payments";
-import { unseal } from "../src/webhooks";
+import { seal, unseal } from "../src/webhooks";
+import { providerReference } from "../src/provider";
+import { tick } from "../src/worker";
 import {
   deliverTelegram, queueTelegram, saveTelegram, telegramSettings, testTelegram,
 } from "../src/telegram";
@@ -48,6 +51,7 @@ async function verify() {
   // Both the provider SDK and Telegram transport use fetch. Intercept every
   // call, including retries, so this suite never contacts either service.
   let status = "SUCCESS", code = 200, cancels = 0;
+  const outcomes = new Map<string, string>();
   const messages: { chat_id: string; text: string }[] = [];
   globalThis.fetch = async (input, init) => {
     const endpoint = String(input);
@@ -58,7 +62,9 @@ async function verify() {
       return Response.json({ orderId: body.orderId, status: "CANCELLED" });
     }
     if (endpoint === provider + "/payments/get") {
-      return Response.json({ orderId: body.orderId, amount: 12500, currency: "MMK", status, qr: "PRIVATE_QR" });
+      return Response.json({ orderId: body.orderId, amount: 12500, currency: "MMK",
+        status: outcomes.get(body.orderId) === "BAD_QR" ? "PENDING" : outcomes.get(body.orderId) ?? status,
+        qr: outcomes.get(body.orderId) === "BAD_QR" ? "malformed\u0000" : "PRIVATE_QR" });
     }
     if (endpoint !== `https://api.telegram.org/bot${token}/sendMessage`) throw Error("Unexpected HTTP request");
     messages.push(body);
@@ -70,10 +76,10 @@ async function verify() {
     `SELECT d.*,e.data->>'to' AS status FROM telegram_deliveries d
      JOIN payment_events e ON e.id=d.event_id WHERE e.payment_id=$1 ORDER BY e.created_at`, [payment],
   )).rows;
-  const payment = async (order: string) => {
+  const payment = async (order: string, owner = appId) => {
     const id = randomUUID();
     await db.query(`INSERT INTO payments(id,app_id,order_id,amount,status,description,checkout_token)
-      VALUES($1,$2,$3,12500,'PENDING','PRIVATE_DESCRIPTION',$4)`, [id, appId, order, "PRIVATE_CHECKOUT_" + id]);
+      VALUES($1,$2,$3,12500,'PENDING','PRIVATE_DESCRIPTION',$4)`, [id, owner, order, "PRIVATE_CHECKOUT_" + id]);
     return id;
   };
   await db.query("INSERT INTO apps(id,name,key_hash,key_prefix) VALUES($1,$2,'hash','key')", [appId, "Fixture\nStore"]);
@@ -94,14 +100,14 @@ async function verify() {
   await Promise.all([reconcile(id), reconcile(id)]);
   const [job] = await state(id);
   assert.equal(job.status, "SUCCESS");
-  await queueTelegram(db, job.event_id, "SUCCESS");
+  await queueTelegram(db, [{id: job.event_id, status: "SUCCESS"}]);
   assert.equal((await state(id)).length, 1);
   assert.equal((await telegramSettings()).pending, 1);
   assert.equal(messages.length, 0);
 
   // The queue remains private and idle if the deployment loses live credentials.
   process.env.MMPAY_PUBLISHABLE_KEY = "pk_test_fixture";
-  await queueTelegram(db, randomUUID(), "SUCCESS");
+  await queueTelegram(db, [{id: randomUUID(), status: "SUCCESS"}]);
   await deliverTelegram();
   await assert.rejects(testTelegram(saved.version));
   assert.equal(messages.length, 0);
@@ -154,7 +160,7 @@ async function verify() {
   try {
     await rolledBack.query("BEGIN");
     const eid = await event(id, "payment.status_changed", { to: "FAILED" }, rolledBack);
-    await queueTelegram(rolledBack, eid, "FAILED");
+    await queueTelegram(rolledBack, [{id: eid, status: "FAILED"}]);
     await rolledBack.query("ROLLBACK");
     assert.equal((await db.query("SELECT * FROM telegram_deliveries WHERE event_id=$1", [eid])).rowCount, 0);
   } finally { rolledBack.release(); }
@@ -206,6 +212,58 @@ async function verify() {
   assert.match(messages.at(-1)!.text, /Payment received/);
   const audit = JSON.stringify((await db.query("SELECT * FROM admin_audit")).rows);
   for (const secret of [chatId, token, sealed, "@new_channel"]) assert.ok(!audit.includes(secret));
+
+  // Measure pg.Client calls so statements inside transactions count too.
+  const second = randomUUID();
+  await db.query("INSERT INTO apps(id,name,key_hash,key_prefix) VALUES($1,'Second','hash2','key')", [second]);
+  for (const owner of [appId, second]) {
+    await db.query("UPDATE apps SET webhook_url=$2,webhook_secret=$3 WHERE id=$1",
+      [owner, "https://example.invalid/" + owner, seal("secret-" + owner)]);
+  }
+  async function batch(statuses: string[]) {
+    const fixtures = await Promise.all(statuses.map(async (result, i) => {
+      const owner = i % 2 ? second : appId;
+      const orderId = "batch-" + statuses.length + "-" + i;
+      const id = await payment(orderId, owner);
+      outcomes.set(providerReference(id), result);
+      return { id, orderId, owner, result };
+    }));
+    await db.query("UPDATE payments SET next_check_at=now() WHERE id=ANY($1::uuid[])", [fixtures.map(f => f.id)]);
+    const sent = new Map<string, {url: string; key: string; payload: string; eventId: string}>();
+    const spy = mock.method(Client.prototype, "query");
+    try {
+      await tick(async (url, key, payload, eventId) => {
+        const { data } = JSON.parse(payload);
+        sent.set(data.id, { url, key, payload, eventId });
+        return data.status === "FAILED" ? 503 : 204;
+      });
+    } finally { spy.mock.restore(); }
+    for (const { id, orderId, owner, result } of fixtures) {
+      const hook = sent.get(id);
+      if (result === "UNKNOWN" || result === "BAD_QR") {
+        assert.equal(hook, undefined);
+        assert.deepEqual(await state(id), []);
+        assert.equal((await db.query("SELECT check_attempts FROM payments WHERE id=$1", [id])).rows[0].check_attempts, 1);
+        continue;
+      }
+      assert.ok(hook);
+      assert.equal(hook.url, "https://example.invalid/" + owner);
+      assert.equal(unseal(hook.key), "secret-" + owner);
+      const message = JSON.parse(hook.payload);
+      assert.equal(message.id, hook.eventId);
+      assert.deepEqual(message.data, { id, orderId, amount: "12500", currency: "MMK", status: result });
+      assert.equal((await state(id))[0].event_id, hook.eventId);
+      const delivery = (await db.query("SELECT state FROM webhook_deliveries WHERE event_id=$1", [hook.eventId])).rows[0];
+      assert.equal(delivery.state, result === "FAILED" ? "PENDING" : "DELIVERED");
+    }
+    return spy.mock.callCount();
+  }
+  const one = await batch(["SUCCESS"]);
+  const five = await batch(["SUCCESS", "FAILED", "CANCELLED", "EXPIRED", "SUCCESS"]);
+  assert.ok(one > 0);
+  assert.equal(five, one, "reconciliation and webhook SQL must scale by batch, not payment");
+  await batch(["UNKNOWN", "BAD_QR", "SUCCESS"]);
+  console.log(`Worker passed for one and five payments with ${one} SQL statements per tick.`);
   console.log("Telegram integration passed with synthetic provider and bot responses.");
 }
 

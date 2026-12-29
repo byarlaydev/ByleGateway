@@ -25,14 +25,15 @@ import { db } from "./db";
 import { deleteApp } from "./delete-app";
 import { sandboxSession } from "./sandbox-sessions";
 import {
-  applicationName, claimable, claimAppKey, createMcpApplication, generateAppKey,
+  applicationName, claimAppKey, createMcpApplication, generateAppKey,
   issueMcpToken, listMcpTokens, mcpAccess, revokeMcpToken,
 } from "./mcp-apps";
 import { assertSame, equal, hash, paymentInput, publicHttpsOrigin, verifyCallback } from "./rules";
 import { provider, providerMode, upstream, providerReference, gatewayReference } from "./provider";
-import { cancelPayment, checkout, event, find, reconcile, uuid } from "./payments";
+import { cancelPayment, checkout, event, find, reconcile, reconcileCallback, uuid } from "./payments";
+import { loadOverview, reportFilters, reportSource } from "./reports";
 import { startWorker } from "./worker";
-import { claimWebhookSecret, mcpWebhook, webhookClaimable } from "./mcp-webhooks";
+import { claimWebhookSecret, mcpWebhook } from "./mcp-webhooks";
 import { seal, approveWebhookUrl, generateWebhookSecret } from "./webhooks";
 import { listWebhookHosts, changeWebhookHost } from "./webhook-hosts";
 import { beginMfa, changeMfa, enableMfa, mfaStatus, verifyOwnerMfa } from "./mfa";
@@ -54,48 +55,6 @@ async function appAuth(req: Request) {
   );
   if (!rows[0]) throw new UnauthorizedException();
   return rows[0].id as string;
-}
-
-const attentionSql = `(p.last_error IS NOT NULL OR (p.status IN ('CREATING','PENDING') AND p.created_at<now()-interval '30 minutes') OR EXISTS(SELECT 1 FROM webhook_deliveries d WHERE d.payment_id=p.id AND d.state='FAILED'))`;
-const reportWhere = `p.created_at>=now()-make_interval(days=>$1::int) AND ($2::uuid IS NULL OR p.app_id=$2) AND ($3='' OR strpos(lower(p.order_id||' '||a.name||' '||p.id::text),lower($3))>0) AND ($4='' OR p.status=$4) AND (NOT $5 OR ${attentionSql})`;
-function reportFilters(q: Record<string, string>) {
-  const days = Number(q.days || 7),
-    page = Number(q.page || 1),
-    limit = Number(q.limit || 25);
-  if (
-    ![7, 30, 365].includes(days) ||
-    !Number.isSafeInteger(page) ||
-    page < 1 ||
-    page > 100000 ||
-    !Number.isSafeInteger(limit) ||
-    limit < 1 ||
-    limit > 100 ||
-    String(q.search || "").length > 200
-  )
-    throw new BadRequestException("Invalid report filters");
-  const status = q.status || "";
-  if (
-    status &&
-    ![
-      "CREATING",
-      "PENDING",
-      "SUCCESS",
-      "FAILED",
-      "EXPIRED",
-      "CANCELLED",
-      "REFUNDED",
-    ].includes(status)
-  )
-    throw new BadRequestException("Invalid status");
-  return {
-    days,
-    page,
-    limit,
-    app: q.app && q.app !== "all" ? uuid(q.app) : null,
-    search: q.search || "",
-    status,
-    attention: q.attention === "true",
-  };
 }
 
 @Controller()
@@ -241,48 +200,8 @@ class GatewayController {
     @Query() query: Record<string, string>,
   ) {
     owner(req);
-    const filters = reportFilters(query);
-    const args = [
-      filters.days,
-      filters.app,
-      filters.search,
-      filters.status,
-      filters.attention,
-    ];
-    const [apps, summary, count, payments, activity] = await Promise.all([
-      db.query(
-        `SELECT id,name,key_prefix,active,created_at,webhook_url,${claimable} AS key_claimable,
-          ${webhookClaimable} AS webhook_secret_claimable,
-          (SELECT count(*) FROM payments WHERE app_id=apps.id) AS payment_count
-         FROM apps WHERE deleted_at IS NULL ORDER BY created_at DESC`,
-      ),
-      db.query(
-        `SELECT count(*) AS total,count(*) FILTER(WHERE status='SUCCESS') AS successful,COALESCE(sum(amount) FILTER(WHERE status='SUCCESS'),0)::text AS volume,count(*) FILTER(WHERE status IN ('CREATING','PENDING')) AS pending FROM payments WHERE created_at>=now()-make_interval(days=>$1::int) AND ($2::uuid IS NULL OR app_id=$2)`,
-        args.slice(0, 2),
-      ),
-      db.query(
-        `SELECT count(*) AS total FROM payments p JOIN apps a ON a.id=p.app_id WHERE ${reportWhere}`,
-        args,
-      ),
-      db.query(
-        `SELECT p.*,a.name AS app_name FROM payments p JOIN apps a ON a.id=p.app_id WHERE ${reportWhere} ORDER BY p.created_at DESC,p.id DESC LIMIT $6 OFFSET $7`,
-        [...args, filters.limit, (filters.page - 1) * filters.limit],
-      ),
-      db.query(
-        `SELECT LEAST(6,floor(extract(epoch FROM(now()-created_at))/($1::numeric*86400/7)))::int AS bucket,COALESCE(sum(amount),0)::text AS amount FROM payments WHERE status='SUCCESS' AND created_at>=now()-make_interval(days=>$1::int) AND ($2::uuid IS NULL OR app_id=$2) GROUP BY bucket`,
-        args.slice(0, 2),
-      ),
-    ]);
     return {
-      apps: apps.rows,
-      payments: payments.rows.map(checkout),
-      summary: summary.rows[0],
-      total: Number(count.rows[0].total),
-      page: filters.page,
-      limit: filters.limit,
-      activity: Array.from({ length: 7 }, (_, i) =>
-        Number(activity.rows.find((r) => r.bucket === 6 - i)?.amount || 0),
-      ),
+      ...await loadOverview(reportFilters(query)),
       configured: Boolean(
         process.env.MMPAY_SECRET_KEY &&
         process.env.MMPAY_APP_ID &&
@@ -300,7 +219,7 @@ class GatewayController {
   ) {
     owner(req);
     await auditLog("payments.exported", { filters: query });
-    const f = reportFilters(query);
+    const { from, values } = reportSource(reportFilters(query));
     const client = await db.connect();
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader(
@@ -316,7 +235,14 @@ class GatewayController {
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
       res.write("Order,Application,Amount,Currency,Status,Created\n");
-      let cursor: string[] | null = null;
+      // A transaction-scoped cursor runs the filtered query once, including
+      // any failed-delivery join, while retaining bounded response batches.
+      await client.query(
+        `DECLARE payment_export NO SCROLL CURSOR FOR
+         SELECT p.order_id,a.name,p.amount,p.currency,p.status,p.created_at
+         ${from} ORDER BY p.created_at DESC,p.id DESC`,
+        values,
+      );
       while (!res.destroyed) {
         const {
           rows,
@@ -328,20 +254,8 @@ class GatewayController {
             currency: string;
             status: string;
             created_at: Date;
-            id: string;
           }[];
-        } = await client.query(
-          `SELECT p.order_id,a.name,p.amount,p.currency,p.status,p.created_at,p.id FROM payments p JOIN apps a ON a.id=p.app_id WHERE ${reportWhere} AND ($6::timestamptz IS NULL OR (p.created_at,p.id)<($6::timestamptz,$7::uuid)) ORDER BY p.created_at DESC,p.id DESC LIMIT 1000`,
-          [
-            f.days,
-            f.app,
-            f.search,
-            f.status,
-            f.attention,
-            cursor?.[0] || null,
-            cursor?.[1] || null,
-          ],
-        );
+        } = await client.query("FETCH FORWARD 1000 FROM payment_export");
         if (!rows.length) break;
         for (const p of rows) {
           if (res.destroyed) break;
@@ -369,8 +283,6 @@ class GatewayController {
               res.once("close", done);
             });
         }
-        const last: { created_at: Date; id: string } = rows[rows.length - 1];
-        cursor = [last.created_at.toISOString(), last.id];
       }
       await client.query("COMMIT");
       res.end();
@@ -753,9 +665,7 @@ class GatewayController {
       )
     )
       throw new UnauthorizedException("Invalid provider signature");
-    await find(id);
-    await event(id, "callback.verified");
-    await reconcile(id);
+    await reconcileCallback(id);
     return { received: true };
   }
 }

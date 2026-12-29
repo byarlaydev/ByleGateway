@@ -478,15 +478,15 @@ async function run() {
       "worker recovers payment without callback",
     );
     await db.query(
-      "INSERT INTO payments(id,app_id,order_id,amount,status) SELECT gen_random_uuid(),$1,'report-'||n,100,'SUCCESS' FROM generate_series(1,600) n",
+      "INSERT INTO payments(id,app_id,order_id,amount,status) SELECT gen_random_uuid(),$1,'report-'||n,100,'SUCCESS' FROM generate_series(1,1100) n",
       [a.body.id],
     );
     const report = await request(`/admin/overview?app=${a.body.id}&limit=25`);
     assert.equal(report.body.payments.length, 25);
-    assert.equal(report.body.total, 601);
-    assert.equal(report.body.summary.volume, "85000");
+    assert.equal(report.body.total, 1101);
+    assert.equal(report.body.summary.volume, "135000");
     assert.equal(
-      (await request(`/admin/overview?app=${a.body.id}&limit=25&page=25`)).body
+      (await request(`/admin/overview?app=${a.body.id}&limit=25&page=45`)).body
         .payments.length,
       1,
     );
@@ -495,7 +495,17 @@ async function run() {
       { headers: { Authorization: `Bearer ${owner}` } },
     );
     assert.equal(csv.status, 200);
-    assert.equal((await csv.text()).trim().split("\n").length, 602);
+    const lines = (await csv.text()).trim().split("\n");
+    assert.equal(lines.length, 1102);
+    assert.equal(new Set(lines.slice(1)).size, 1101, "a tied timestamp must not skip or duplicate rows across batches");
+    const flagged = await fetch(
+      `http://127.0.0.1:4402/admin/payments/export?app=${a.body.id}&attention=true`,
+      { headers: { Authorization: `Bearer ${owner}` } },
+    );
+    assert.equal(flagged.status, 200);
+    const flaggedLines = (await flagged.text()).trim().split("\n");
+    assert.equal(flaggedLines.length, 2);
+    assert.ok(flaggedLines[1].includes(input.orderId));
     const rotated = await request(
       `/admin/apps/${a.body.id}/rotate-key`,
       owner,

@@ -41,7 +41,7 @@ export async function listWebhookHosts(client: Pick<typeof db, "query"> = db) {
   };
 }
 
-// Read the current policy on each save and delivery, including retries on other workers.
+// Read the current policy on each save. MCP writes also lock the matching row.
 export async function webhookHostAllowed(hostname: string, client?: PoolClient) {
   if (environmentHosts().has(hostname)) return true;
   const result = await (client ?? db).query(
@@ -49,6 +49,20 @@ export async function webhookHostAllowed(hostname: string, client?: PoolClient) 
     [hostname],
   );
   return result.rowCount === 1;
+}
+
+// A fresh snapshot for one delivery batch. A removal takes effect on the next retry.
+export async function allowedDeliveryHosts(hostnames: string[]) {
+  const allowed = environmentHosts();
+  const requested = [...new Set(hostnames)].filter((host) => !allowed.has(host));
+  if (requested.length) {
+    const { rows } = await db.query<{ hostname: string }>(
+      "SELECT hostname FROM webhook_hosts WHERE hostname=ANY($1::text[])",
+      [requested],
+    );
+    for (const { hostname } of rows) allowed.add(hostname);
+  }
+  return allowed;
 }
 
 export async function changeWebhookHost(action: "add" | "remove", value: unknown) {

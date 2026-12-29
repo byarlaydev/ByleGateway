@@ -7,9 +7,9 @@ import {
   randomBytes,
 } from "node:crypto";
 import { request } from "node:https";
-import { webhookAddresses, webhookHostAllowed } from "./webhook-hosts";
+import { allowedDeliveryHosts, webhookAddresses, webhookHostAllowed } from "./webhook-hosts";
 
-export async function validateWebhookUrl(value: unknown) {
+function parseWebhookUrl(value: unknown) {
   if (typeof value !== "string" || value.length > 2048)
     throw new BadRequestException("Invalid webhook URL");
   let url: URL;
@@ -20,6 +20,10 @@ export async function validateWebhookUrl(value: unknown) {
   }
   if (url.protocol !== "https:" || url.username || url.password || value.includes("#") || url.port)
     throw new BadRequestException("Use an HTTPS URL on port 443 without credentials or a fragment.");
+  return url;
+}
+export async function validateWebhookUrl(value: unknown) {
+  const url = parseWebhookUrl(value);
   if (!(await webhookHostAllowed(url.hostname)))
     throw new BadRequestException("Add this hostname to the webhook allowlist under API keys first.");
   return url.toString();
@@ -79,7 +83,34 @@ export async function sendWebhook(
   payload: string,
   id: string,
 ): Promise<number> {
-  const url = new URL(await validateWebhookUrl(urlValue));
+  return deliverWebhook(new URL(await validateWebhookUrl(urlValue)), encryptedSecret, payload, id);
+}
+
+export async function batchWebhookSender(values: string[]): Promise<typeof sendWebhook> {
+  const destinations = new Map<string, URL>();
+  for (const value of values) {
+    try {
+      destinations.set(value, parseWebhookUrl(value));
+    } catch (error) {
+      // Invalid queued URLs fail individually, without dropping other deliveries.
+      if (!(error instanceof BadRequestException)) throw error;
+    }
+  }
+  const allowed = await allowedDeliveryHosts([...destinations.values()].map((url) => url.hostname));
+  return async (value, encryptedSecret, payload, id) => {
+    const url = destinations.get(value);
+    if (!url || !allowed.has(url.hostname))
+      throw new BadRequestException("Webhook destination is invalid or missing from the allowlist.");
+    return deliverWebhook(url, encryptedSecret, payload, id);
+  };
+}
+
+async function deliverWebhook(
+  url: URL,
+  encryptedSecret: string,
+  payload: string,
+  id: string,
+): Promise<number> {
   const addresses = await webhookAddresses(url.hostname);
   const address = addresses[0],
     timestamp = Math.floor(Date.now() / 1000).toString();
