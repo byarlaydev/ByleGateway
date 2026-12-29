@@ -121,7 +121,7 @@ Any 2xx acknowledges delivery. Other responses, redirects, timeouts, blocked DNS
 
 400 invalid input; 401 invalid/revoked credential or signature; 404 absent/foreign record; 409 conflicting details, busy resend, or provider mismatch; 429 request limit; 503 unavailable/unconfigured provider. Unexpected database errors may return 500. A 503 does not prove the provider rejected the payment: retry the **same** order and reconcile it.
 
-The single-process API allows up to 600 requests/minute per observed client IP; the owner login has a separate ten-failure/minute limiter. Production reverse-proxy body limit is 100 KB. Use a shared rate limiter before adding replicas. API admin and health routes are blocked on the public API hostname in the included Caddy configuration.
+The single-process API allows 600 requests per minute per observed client IP. Hosted checkout reads use separate limits of 60 per minute per checkout and 12,000 per minute in aggregate. A 429 response includes the delay in seconds in `Retry-After`. Owner login also has a ten-failure-per-minute limit. Production reverse-proxy body limit is 100 KB. Use a shared rate limiter before adding replicas. API admin and health routes are blocked on the public API hostname in the included Caddy configuration.
 
 ## Owner sign-in
 

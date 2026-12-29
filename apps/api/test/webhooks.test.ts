@@ -75,6 +75,7 @@ test("webhook secrets are authenticated encrypted and signatures cover exact byt
   assert.notEqual(a, b);
   assert.ok(!a.includes(secret));
   assert.equal(unseal(a), secret);
+  assert.throws(() => unseal(a.slice(0, -8)));
   const parts = a.split(".");
   parts[2] = (parts[2][0] === "0" ? "1" : "0") + parts[2].slice(1);
   assert.throws(() => unseal(parts.join(".")));

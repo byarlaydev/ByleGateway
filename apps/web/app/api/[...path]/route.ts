@@ -140,6 +140,7 @@ async function handler(
       route === "admin/mfa/recovery" ||
       /^admin\/apps\/[a-f0-9-]+\/(rotate-key|webhook|key)$/.test(route) ||
       /^admin\/payments\/[a-f0-9-]+\/(events|refresh)$/.test(route) ||
+      (req.method === "GET" && /^admin\/payments\/[a-f0-9-]{36}\/current$/.test(route)) ||
       /^admin\/deliveries\/[a-f0-9-]+\/resend$/.test(route)
     ))
       return json({ message: "Not found" }, 404);

@@ -351,6 +351,13 @@ async function run() {
       (await request(`/v1/payments/${payment.id}`, a.body.key)).body.status,
       "SUCCESS",
     );
+    const detailPath = `/admin/payments/${payment.id}/current`;
+    assert.equal((await request(detailPath, a.body.key)).status, 401);
+    const detail = await request(detailPath);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.id, payment.id);
+    assert.equal(detail.body.status, "SUCCESS");
+    assert.equal(detail.body.app_id, a.body.id);
     records.get(providerReference(payment.id))!.status = "PENDING";
     await request("/webhooks/mmpay", "", "POST", callback, headers);
     assert.equal(
@@ -590,10 +597,50 @@ async function run() {
       400,
     );
     const removeOther = () => request(otherPath, owner, "DELETE", confirm);
+
+    // Abort only the dispatch claim, as if the process died after recording
+    // the reservation. The merchant can retry the same order safely.
+    const create = (orderId: string) => request("/v1/payments", b.body.key, "POST", { ...input, orderId });
+    const attempts = creates;
+    await db.query(`
+      CREATE FUNCTION stop_dispatch() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'dispatch interrupted'; END; $$;
+      CREATE TRIGGER stop_dispatch BEFORE INSERT ON payment_events
+        FOR EACH ROW WHEN (NEW.kind='provider.create_started') EXECUTE FUNCTION stop_dispatch();
+    `);
+    for (const order of ["resume", "abandoned", "cancel-before-dispatch"])
+      assert.equal((await create(order)).status, 500);
+    await db.query("DROP TRIGGER stop_dispatch ON payment_events");
+    assert.equal(creates, attempts);
+    const reservation = async (order: string) => (await db.query(
+      "SELECT * FROM payments WHERE app_id=$1 AND order_id=$2", [b.body.id, order],
+    )).rows[0];
+    const reserved = await reservation("resume");
+    assert.equal(reserved.dispatch_pending, true);
+    const retried = await Promise.all([create("resume"), create("resume")]);
+    assert.ok(retried.every(r => r.body.id === reserved.id && !("dispatch_pending" in r.body)));
+    assert.equal(creates, attempts + 1);
+    assert.equal((await reservation("resume")).status, "PENDING");
+    assert.deepEqual((await db.query(
+      "SELECT kind FROM payment_events WHERE payment_id=$1 ORDER BY kind", [reserved.id],
+    )).rows.map(row => row.kind), ["payment.created", "provider.create_completed", "provider.create_started"]);
+    records.get(providerReference(reserved.id))!.status = "SUCCESS";
+    const cancelled = await reservation("cancel-before-dispatch");
+    assert.equal((await request(`/v1/payments/${cancelled.id.toUpperCase()}/cancel`, b.body.key, "POST")).body.status, "CANCELLED");
+    assert.equal((await create("cancel-before-dispatch")).body.status, "CANCELLED");
+    await db.query("UPDATE payments SET next_check_at=now() WHERE order_id IN ('resume','abandoned')");
+    await tick(async () => 204);
+    assert.equal((await reservation("resume")).status, "SUCCESS");
+    assert.equal((await create("abandoned")).body.status, "FAILED");
+    assert.equal(creates, attempts + 1, "abandoned or cancelled reservations must stay closed");
+
     await db.query(
-      "INSERT INTO payments(id,app_id,order_id,amount,status) VALUES(gen_random_uuid(),$1,'creating-test',100,'CREATING')",
-      [b.body.id],
+      "INSERT INTO payments(id,app_id,order_id,amount,description,status,next_check_at) VALUES(gen_random_uuid(),$1,'creating-test',$2,$3,'CREATING',now())",
+      [b.body.id, input.amount, input.description],
     );
+    await tick(async () => 204);
+    assert.equal((await create("creating-test")).body.status, "CREATING");
+    assert.equal(creates, attempts + 1, "legacy or ambiguous requests stay lookup-only");
     assert.equal((await removeOther()).status, 409, "payment creation blocks deletion");
     assert.equal((await request(`/v1/payments/${other.body.id}`, b.body.key)).status, 200);
     await db.query(

@@ -7,7 +7,13 @@ export async function tick(deliver?: typeof sendWebhook) {
     "INSERT INTO gateway_runtime(id,last_tick_at) VALUES('worker',now()) ON CONFLICT(id) DO UPDATE SET last_tick_at=now()",
   );
   const { rows: payments } = await db.query(
-    `UPDATE payments SET check_lease_until=now()+interval '90 seconds' WHERE id IN (SELECT id FROM payments WHERE status IN ('CREATING','PENDING') AND next_check_at<=now() AND (check_lease_until IS NULL OR check_lease_until<now()) AND created_at>now()-interval '7 days' ORDER BY next_check_at LIMIT 5 FOR UPDATE SKIP LOCKED) RETURNING id,amount`,
+    `UPDATE payments SET check_lease_until=now()+interval '90 seconds' WHERE id IN (
+       SELECT id FROM payments WHERE next_check_at<=now()
+         AND (check_lease_until IS NULL OR check_lease_until<now())
+         AND (callback_check_id IS NOT NULL OR (status IN ('CREATING','PENDING')
+              AND (dispatch_pending OR created_at>now()-interval '7 days')))
+       ORDER BY next_check_at LIMIT 5 FOR UPDATE SKIP LOCKED
+     ) RETURNING id,amount,dispatch_pending,callback_check_id`,
   );
   await reconcileClaimed(payments);
   const { rows: deliveries } = await db.query(

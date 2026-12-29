@@ -11,7 +11,7 @@ import {
 } from "@phosphor-icons/react";
 import { Brand, Weave } from "./brand";
 import PaymentQr from "./payment-qr";
-import { checkoutRemaining } from "../lib/checkout-window";
+import { checkoutRemaining, checkoutRetryAt } from "../lib/checkout-window";
 type Payment = {
   order_id: string;
   amount: string;
@@ -28,12 +28,15 @@ export default function Checkout({ token }: { token: string }) {
     [error, setError] = useState(""),
     [attempt, retry] = useState(0),
     [lastChecked, setLastChecked] = useState(0),
+    [retryAt, setRetryAt] = useState(0),
     [now, setNow] = useState(0),
     [verified, setVerified] = useState(false);
   useEffect(() => {
     let stopped = false;
     let terminal = false;
     let loading = false;
+    let nextPoll = 0;
+    let failures = 0;
     const controller = new AbortController();
     const cacheKey = "byle-checkout-" + token;
     if (!attempt)
@@ -45,13 +48,20 @@ export default function Checkout({ token }: { token: string }) {
         }
       } catch {}
     const load = async () => {
-      if (loading || stopped) return;
+      if (loading || stopped || Date.now() < nextPoll) return;
       loading = true;
       try {
         const res = await fetch(`/api/checkout/${encodeURIComponent(token)}`, {
           cache: "no-store",
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
         });
+        if (stopped) return;
+        const until = checkoutRetryAt(res.status, res.headers.get("Retry-After"), Date.now());
+        if (until) {
+          nextPoll = until;
+          setRetryAt(until);
+          throw new Error("Checkout is temporarily busy. This page will retry automatically.");
+        }
         const data = await res.json();
         if (stopped) return;
         if (!res.ok) {
@@ -64,6 +74,8 @@ export default function Checkout({ token }: { token: string }) {
         }
         if (data.currency !== "MMK") throw new Error("This checkout requires an MMK payment.");
         if (!stopped) {
+          failures = 0;
+          setRetryAt(0);
           setPayment(data);
           setLastChecked(Date.now());
           setVerified(true);
@@ -75,7 +87,14 @@ export default function Checkout({ token }: { token: string }) {
           terminal = !["PENDING", "CREATING"].includes(data.status);
         }
       } catch (e) {
-        if (!stopped) setError((e as Error).message);
+        if (!stopped) {
+          const now = Date.now();
+          terminal = false;
+          nextPoll = Math.max(nextPoll, now + Math.min(60_000, 5000 * 2 ** failures++));
+          setNow(now);
+          setVerified(false);
+          setError((e as Error).message);
+        }
       } finally {
         loading = false;
       }
@@ -101,6 +120,7 @@ export default function Checkout({ token }: { token: string }) {
     };
   }, [token, attempt]);
   const current = verified ? payment : null;
+  const retrySeconds = Math.max(0, Math.ceil((retryAt - now) / 1000));
   const paid = current?.status === "SUCCESS";
   const waiting = current && ["PENDING", "CREATING"].includes(current.status);
   const ended = waiting && checkoutRemaining(current.checkout_expires_at, now) === 0;
@@ -171,13 +191,14 @@ export default function Checkout({ token }: { token: string }) {
               </p>
               <Button
                 className="secondary"
+                disabled={retrySeconds > 0}
                 onClick={() => {
                   setError("");
                   retry((n) => n + 1);
                 }}
               >
                 <ArrowCounterClockwise />
-                Retry connection
+                {retrySeconds ? `Retry in ${retrySeconds}s` : "Retry connection"}
               </Button>
             </div>
           )}

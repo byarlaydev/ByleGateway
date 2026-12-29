@@ -55,7 +55,8 @@ import PaymentQr from "./payment-qr";
 import { Summary, money, type Report } from "./report";
 import { Brand } from "./brand";
 import { Filter, Modal, Status } from "./controls";
-import type { App, Payment } from "./models";
+import type { App } from "./models";
+import { paymentDetailReader, type PaymentDetail } from "../lib/payment-detail";
 
 const nav = [
   { label: "Overview", icon: SquaresFour },
@@ -130,7 +131,8 @@ export default function Dashboard({
   const [revoking, setRevoking] = useState<App | null>(null);
   const [deleting, setDeleting] = useState<App | null>(null);
   const [confirmation, setConfirmation] = useState("");
-  const [detail, setDetail] = useState<Payment | null>(null);
+  const [detail, setDetail] = useState<PaymentDetail | null>(null);
+  const [details] = useState(() => paymentDetailReader(api, setDetail));
   const [secret, setSecret] = useState<Secret | null>(null);
   const [saved, setSaved] = useState(false);
   const [showToken, setShowToken] = useState(false);
@@ -161,6 +163,7 @@ export default function Dashboard({
   }).toString();
   const load = useCallback(async () => {
     const id = ++loadId.current;
+    const selection = details.revision;
     setRefreshing(true);
     try {
       const data: Report = await api("admin/overview?" + reportQuery);
@@ -169,16 +172,17 @@ export default function Dashboard({
       if (pageIndex > 1 && !data.payments.length) setPageIndex(1);
       setLastUpdated(Date.now());
       setReportError("");
-      setDetail((old) => (old ? data.payments.find((p) => p.id === old.id) || old : null));
+      void details.report(data.payments, selection);
     } catch (e) {
       if (id === loadId.current) {
         setReportError((e as Error).message);
+        details.failed(selection);
         if ((e as { scopeError?: string }).scopeError) setReport(null);
       }
     } finally {
       if (id === loadId.current) setRefreshing(false);
     }
-  }, [reportQuery, pageIndex]);
+  }, [reportQuery, pageIndex, details]);
   useEffect(() => {
     setGatewayOrigin(window.location.origin);
   }, []);
@@ -259,7 +263,7 @@ export default function Dashboard({
     setRevoking(null);
     setDeleting(null);
     setConfirmation("");
-    setDetail(null);
+    details.close();
     setSecret(null);
     setName("");
     setError("");
@@ -720,7 +724,7 @@ const payment = await response.json();`;
                         key={p.id}
                         onClick={() => {
                           setError("");
-                          setDetail(p);
+                          void details.open(p);
                         }}
                       >
                         <td className="order">
@@ -1152,7 +1156,8 @@ const payment = await response.json();`;
             <>
               <div className="detail-title">
                 <span>{money(detail.amount)} <small>MMK</small></span>
-                <Status status={detail.status} />
+                {detail.sync === "ready" ? <Status status={detail.status} /> :
+                  <small role="status">{detail.sync === "checking" ? "Checking status…" : "Status unavailable"}</small>}
               </div>
               {[
                 ["Order ID", detail.order_id],
@@ -1186,8 +1191,7 @@ const payment = await response.json();`;
                 disabled={busy}
                 onClick={() =>
                   action(async () => {
-                    const updated = await api("admin/payments/" + detail.id + "/refresh", "POST");
-                    setDetail({ ...updated, app_name: detail.app_name });
+                    await details.refresh();
                     await load();
                     setToast("Payment status updated");
                   })

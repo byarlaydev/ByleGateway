@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mock } from "node:test";
 import { Client, Pool } from "pg";
 import { db, schema } from "../src/db";
-import { cancelPayment, event, reconcile } from "../src/payments";
+import { cancelPayment, event, reconcile, reconcileCallback } from "../src/payments";
 import { seal, unseal } from "../src/webhooks";
 import { providerReference } from "../src/provider";
 import { tick } from "../src/worker";
@@ -263,6 +263,43 @@ async function verify() {
   assert.ok(one > 0);
   assert.equal(five, one, "reconciliation and webhook SQL must scale by batch, not payment");
   await batch(["UNKNOWN", "BAD_QR", "SUCCESS"]);
+
+  // Even an old settled payment must be checked again when a signed callback
+  // arrives. Simulate a failed immediate lookup and one failed worker attempt.
+  const refundId = await payment("late-refund");
+  await db.query("UPDATE payments SET status='SUCCESS',created_at=now()-interval '90 days' WHERE id=$1", [refundId]);
+  outcomes.set(providerReference(refundId), "UNKNOWN");
+  await assert.rejects(reconcileCallback(refundId), /Unknown provider/);
+  const refund = async () => (await db.query(
+    "SELECT *,next_check_at>now() AS waiting FROM payments WHERE id=$1", [refundId],
+  )).rows[0];
+  const queuedRefund = await refund();
+  assert.equal(queuedRefund.status, "SUCCESS");
+  assert.ok(queuedRefund.callback_check_id);
+  const refundEvents: string[] = [];
+  const runRetry = async () => {
+    await db.query("UPDATE payments SET next_check_at=now() WHERE id=$1", [refundId]);
+    await tick(async (_url, _secret, payload, eventId) => {
+      if (JSON.parse(payload).data.id === refundId) refundEvents.push(eventId);
+      return 204;
+    });
+  };
+  await runRetry();
+  const deferred = await refund();
+  assert.equal(deferred.check_attempts, 1);
+  assert.equal(deferred.callback_check_id, queuedRefund.callback_check_id);
+  assert.equal(deferred.waiting, true);
+  assert.deepEqual(await state(refundId), []);
+  outcomes.set(providerReference(refundId), "REFUNDED");
+  await runRetry();
+  await reconcileCallback(refundId);
+  await runRetry();
+  assert.equal((await refund()).status, "REFUNDED");
+  assert.equal((await refund()).callback_check_id, null);
+  assert.equal((await refund()).last_error, null);
+  assert.equal((await state(refundId)).length, 1);
+  assert.deepEqual(refundEvents, [(await state(refundId))[0].event_id]);
+  console.log("Late refund passed with durable retries and a single webhook and Telegram job.");
   console.log(`Worker passed for one and five payments with ${one} SQL statements per tick.`);
   console.log("Telegram integration passed with synthetic provider and bot responses.");
 }

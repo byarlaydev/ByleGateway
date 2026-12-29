@@ -28,6 +28,10 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS check_attempts integer NOT NULL DE
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS last_error text;
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS last_checked_at timestamptz;
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS check_lease_until timestamptz;
+-- Only freshly inserted, provably unsent payments opt in. Legacy CREATING
+-- records may already have reached MyanMyanPay and remain lookup-only.
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS dispatch_pending boolean NOT NULL DEFAULT false;
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS callback_check_id uuid;
 CREATE TABLE IF NOT EXISTS payment_events (
  id uuid PRIMARY KEY, payment_id uuid NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
  kind text NOT NULL, data jsonb NOT NULL DEFAULT '{}', created_at timestamptz NOT NULL DEFAULT now()
@@ -44,6 +48,7 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
 ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS lease_id uuid;
 CREATE INDEX IF NOT EXISTS webhook_due_idx ON webhook_deliveries(next_attempt_at) WHERE state='PENDING';
 CREATE INDEX IF NOT EXISTS payments_due_idx ON payments(next_check_at) WHERE status IN ('CREATING','PENDING');
+CREATE INDEX IF NOT EXISTS payments_callback_idx ON payments(next_check_at) WHERE callback_check_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS owner_sessions (
  token_hash text PRIMARY KEY,credential_version text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),expires_at timestamptz NOT NULL DEFAULT(now()+interval '8 hours')
@@ -51,6 +56,12 @@ CREATE TABLE IF NOT EXISTS owner_sessions (
 CREATE INDEX IF NOT EXISTS owner_sessions_expiry_idx ON owner_sessions(expires_at);
 CREATE TABLE IF NOT EXISTS gateway_runtime (id text PRIMARY KEY, last_tick_at timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS gateway_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
+WITH migration AS (
+ INSERT INTO gateway_migrations(version) VALUES(11) ON CONFLICT DO NOTHING RETURNING version
+)
+UPDATE payments SET callback_check_id=gen_random_uuid(),next_check_at=now()
+ WHERE status='SUCCESS' AND last_error='Provider lookup failed; retry scheduled'
+ AND callback_check_id IS NULL AND EXISTS(SELECT 1 FROM migration);
 CREATE TABLE IF NOT EXISTS owner_mfa (
  id text PRIMARY KEY DEFAULT 'owner',
  enabled boolean NOT NULL DEFAULT false, secret text, pending text, pending_until timestamptz,

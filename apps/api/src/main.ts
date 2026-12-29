@@ -33,6 +33,7 @@ import { provider, providerMode, upstream, providerReference, gatewayReference }
 import { cancelPayment, checkout, event, find, reconcile, reconcileCallback, uuid } from "./payments";
 import { loadOverview, reportFilters, reportSource } from "./reports";
 import { startWorker } from "./worker";
+import { GatewayRateLimits } from "./rate-limits";
 import { claimWebhookSecret, mcpWebhook } from "./mcp-webhooks";
 import { seal, approveWebhookUrl, generateWebhookSecret } from "./webhooks";
 import { listWebhookHosts, changeWebhookHost } from "./webhook-hosts";
@@ -540,15 +541,19 @@ class GatewayController {
         "Configure your real HTTPS API and checkout origins before creating payments",
       );
     const sdk = provider();
-    const id = randomUUID();
+    let id = randomUUID();
     const { rows } = await db.query(
       // Revalidate the key under a shared lock so a concurrent deletion cannot miss this payment.
       `WITH authorized AS (
         SELECT id FROM apps WHERE id=$2 AND active AND key_hash=$7 AND deleted_at IS NULL FOR SHARE
+      ), created AS (
+        INSERT INTO payments(id,app_id,order_id,amount,description,checkout_token,dispatch_pending)
+        SELECT $1,id,$3,$4,$5,$6,true FROM authorized
+        ON CONFLICT(app_id,order_id) DO NOTHING RETURNING id,amount,currency
       )
-      INSERT INTO payments(id,app_id,order_id,amount,description,checkout_token)
-      SELECT $1,id,$3,$4,$5,$6 FROM authorized
-      ON CONFLICT(app_id,order_id) DO NOTHING RETURNING *`,
+      INSERT INTO payment_events(id,payment_id,kind,data)
+      SELECT gen_random_uuid(),id,'payment.created',jsonb_build_object('amount',amount,'currency',currency)
+      FROM created RETURNING payment_id`,
       [
         id,
         appId,
@@ -569,13 +574,24 @@ class GatewayController {
       );
       if (!existing) throw new UnauthorizedException();
       assertSame(existing, input);
-      return checkout(existing);
+      if (!existing.dispatch_pending) return checkout(existing);
+      id = existing.id;
     }
-    await event(id, "payment.created", {
-      amount: input.amount,
-      currency: "MMK",
-    });
-    await event(id, "provider.create_started");
+    // Consume the right to dispatch exactly once, atomically with its audit
+    // event. After commit even a crash before the network call is ambiguous.
+    const claim = await db.query(
+      `WITH started AS (
+        UPDATE payments SET dispatch_pending=false,next_check_at=now()+interval '30 seconds'
+        WHERE id=$1 AND app_id=$2 AND status='CREATING' AND dispatch_pending
+          AND next_check_at>now() AND checkout_expires_at>now()
+          AND EXISTS(SELECT 1 FROM apps WHERE id=$2 AND active AND key_hash=$3 AND deleted_at IS NULL FOR SHARE)
+        RETURNING id
+      )
+      INSERT INTO payment_events(id,payment_id,kind)
+      SELECT gen_random_uuid(),id,'provider.create_started' FROM started`,
+      [id, appId, appKeyHash(req)],
+    );
+    if (!claim.rowCount) return checkout(await find(id, appId));
     // Preserve CREATING after an ambiguous failure: generating another order could charge twice.
     const result = await upstream(() =>
       sdk.pay({
@@ -639,6 +655,13 @@ class GatewayController {
   ) {
     return checkout(await cancelPayment(id, await appAuth(req)));
   }
+  @Get("admin/payments/:id/current") async currentPayment(
+    @Req() req: Request,
+    @Param("id") id: string,
+  ) {
+    owner(req);
+    return checkout(await find(id));
+  }
   @Post("admin/payments/:id/refresh") @HttpCode(200) async adminRefresh(
     @Req() req: Request,
     @Param("id") id: string,
@@ -689,8 +712,7 @@ async function bootstrap() {
     process.once("SIGINT", stop);
   }
   // shortcut: one API process uses local rate buckets; use a shared limiter before adding replicas.
-  const buckets = new Map<string, number>();
-  let windowStart = Date.now();
+  const limits = new GatewayRateLimits();
   app.getHttpAdapter().getInstance().set("trust proxy", 1);
   app.use((req: Request, res: Response, next: () => void) => {
     if (req.path.startsWith("/admin/")) res.setHeader("Cache-Control", "no-store");
@@ -698,15 +720,10 @@ async function bootstrap() {
       next();
       return;
     }
-    if (Date.now() - windowStart >= 60000) {
-      buckets.clear();
-      windowStart = Date.now();
-    }
-    const key = req.ip || "unknown";
-    const count = (buckets.get(key) || 0) + 1;
-    buckets.set(key, count);
-    if (count > 600) {
-      res.setHeader("Retry-After", "60");
+    const retryAfter = limits.retryAfter(req.method, req.path, req.ip || "unknown");
+    if (retryAfter) {
+      res.setHeader("Retry-After", String(retryAfter));
+      res.setHeader("Cache-Control", "no-store");
       res
         .status(429)
         .json({ statusCode: 429, message: "Too many requests; retry later" });

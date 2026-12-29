@@ -12,8 +12,9 @@ export async function GET(
   try {
     const response = await fetch(
       `${process.env.API_ORIGIN || "http://127.0.0.1:4000"}/public/checkout/${token}`,
-      { cache: "no-store", signal: AbortSignal.timeout(10000) },
+      { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) },
     );
+    const retryAfter = response.headers.get("retry-after");
     return new NextResponse(response.body, {
       status: response.status,
       headers: {
@@ -21,6 +22,8 @@ export async function GET(
         "Cache-Control": "no-store",
         "Referrer-Policy": "no-referrer",
         "X-Robots-Tag": "noindex",
+        ...(retryAfter && (response.status === 429 || response.status === 503)
+          ? { "Retry-After": retryAfter } : {}),
       },
     });
   } catch {

@@ -30,7 +30,7 @@ export async function event(
   return id;
 }
 export function checkout(payment: Record<string, any>) {
-  const { checkout_token, ...record } = payment;
+  const { checkout_token, dispatch_pending, callback_check_id, ...record } = payment;
   return {
     ...record,
     checkout_expires_at: new Date(Math.min(new Date(payment.checkout_expires_at).getTime(), new Date(payment.created_at).getTime() + 15 * 60000)).toISOString(),
@@ -52,6 +52,15 @@ export async function cancelPayment(id: string, appId: string) {
   if (!["CREATING", "PENDING"].includes(payment.status)) return payment;
 
   await event(payment.id, "merchant.cancel_requested");
+  if (payment.dispatch_pending) {
+    const [cancelled] = await applyObservations([{
+      id: payment.id, status: "CANCELLED", qr: null, dispatch_pending: true,
+    }]);
+    if (cancelled) return cancelled;
+    // Dispatch or expiry won the race. Only cancel a still-open payment.
+    const current = await find(id, appId);
+    if (!["CREATING", "PENDING"].includes(current.status)) return current;
+  }
   try {
     await upstream(() =>
       provider().cancel({
@@ -67,18 +76,32 @@ export async function cancelPayment(id: string, appId: string) {
   return reconcileKnown(payment);
 }
 
-type PaymentRef = { id: string; amount: string };
+type PaymentRef = {
+  id: string; amount: string; dispatch_pending?: boolean; callback_check_id?: string | null;
+};
 type Payment = PaymentRef & {
   app_id: string; status: string; order_id: string; currency: string;
   [field: string]: unknown;
 };
 export async function reconcile(id: string, appId?: string) {
-  return reconcileKnown(await find(id, appId));
+  const payment = await find(id, appId);
+  return payment.dispatch_pending ? payment : reconcileKnown(payment);
 }
 
 export async function reconcileCallback(id: string) {
-  const payment = await find(id);
-  await event(payment.id, "callback.verified");
+  // Persist the check BEFORE calling the provider. A terminated process or
+  // failed lookup leaves work even for an old SUCCESS that may be refunded.
+  const { rows: [payment] } = await db.query<PaymentRef>(
+    `WITH queued AS (
+       UPDATE payments SET callback_check_id=gen_random_uuid(),next_check_at=now()+interval '30 seconds'
+       WHERE id=$1 AND NOT dispatch_pending RETURNING id,amount,callback_check_id
+     ), logged AS (
+       INSERT INTO payment_events(id,payment_id,kind)
+       SELECT gen_random_uuid(),id,'callback.verified' FROM queued
+     )
+     SELECT * FROM queued`, [uuid(id)],
+  );
+  if (!payment) throw new NotFoundException("Payment not found");
   return reconcileKnown(payment);
 }
 
@@ -94,7 +117,10 @@ async function reconcileKnown(payment: PaymentRef) {
     return (await applyObservations([observation]))[0];
   } catch (error) {
     const message = failureMessage(error);
-    await db.query("UPDATE payments SET last_error=$2 WHERE id=$1", [payment.id, message]);
+    await db.query(
+      "UPDATE payments SET last_error=$2 WHERE id=$1 AND callback_check_id IS NOT DISTINCT FROM $3::uuid",
+      [payment.id, message, payment.callback_check_id],
+    );
     await event(payment.id, "reconciliation.failed", { message });
     throw error;
   }
@@ -125,20 +151,28 @@ async function lookup(payment: PaymentRef) {
   // A malformed QR must fail only this lookup, before building the SQL batch.
   if (result.qr != null && (typeof result.qr !== "string" || /[\u0000\uD800-\uDFFF]/u.test(result.qr)))
     throw new ServiceUnavailableException("Invalid provider payment QR");
-  return { id: payment.id, status: result.status, qr: result.qr || null };
+  return { id: payment.id, status: result.status, qr: result.qr || null, callback_check_id: payment.callback_check_id };
 }
 
-type Observation = Awaited<ReturnType<typeof lookup>>;
+type Observation = {
+  id: string; status: string; qr: string | null;
+  callback_check_id?: string | null; dispatch_pending?: boolean;
+};
 
 // The lease already returned the immutable amount and ID. Keep network calls
 // outside the transaction and isolate a failed lookup from successful ones.
 export async function reconcileClaimed(payments: PaymentRef[]) {
-  const results = await Promise.allSettled(payments.map(lookup));
+  // Never call pay from a worker. Unclaimed reservations past the grace
+  // period can safely fail locally. Dispatched requests get lookup only.
+  const results = await Promise.allSettled(payments.map(p => p.dispatch_pending
+    ? { id: p.id, status: "FAILED", qr: null, dispatch_pending: true }
+    : lookup(p)));
   const observations: Observation[] = [];
-  const failures: {id: string; message: string}[] = [];
+  const failures: {id: string; message: string; callback_check_id?: string | null}[] = [];
   results.forEach((result, i) => {
     if (result.status === "fulfilled") observations.push(result.value);
-    else failures.push({ id: payments[i].id, message: failureMessage(result.reason) });
+    else failures.push({ id: payments[i].id, message: failureMessage(result.reason),
+      callback_check_id: payments[i].callback_check_id });
   });
   if (observations.length) await applyObservations(observations);
   if (failures.length) {
@@ -148,8 +182,10 @@ export async function reconcileClaimed(payments: PaymentRef[]) {
           last_error='Provider reconciliation failed; inspect merchant portal',last_checked_at=now(),
           next_check_at=now()+make_interval(secs=>LEAST(3600,30*power(2,LEAST(check_attempts,7)))::int),
           check_lease_until=NULL
-        FROM jsonb_to_recordset($1) f(id uuid,message text)
-        WHERE p.id=f.id AND p.status IN ('CREATING','PENDING') AND p.check_lease_until IS NOT NULL
+        FROM jsonb_to_recordset($1) f(id uuid,message text,callback_check_id uuid)
+        WHERE p.id=f.id AND p.check_lease_until IS NOT NULL
+          AND p.callback_check_id IS NOT DISTINCT FROM f.callback_check_id
+          AND (p.status IN ('CREATING','PENDING') OR p.callback_check_id IS NOT NULL)
         RETURNING p.id,f.message
       )
       INSERT INTO payment_events(id,payment_id,kind,data)
@@ -166,11 +202,15 @@ async function applyObservations(observations: Observation[]) {
     // Callbacks may have settled any payment during the network lookup. Lock
     // in a consistent order and re-evaluate transitions against current state.
     const { rows: current } = await client.query<Payment>(
-      "SELECT id,app_id,order_id,status,currency,amount FROM payments WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+      "SELECT id,app_id,order_id,status,currency,amount,dispatch_pending FROM payments WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",
       [[...byId.keys()]],
     );
     if (current.length !== byId.size) throw new NotFoundException("Payment not found");
-    const updates = current.map(payment => {
+    // A local failure/cancellation is valid only while nobody has claimed
+    // dispatch. The same payment lock guards the claim in createPayment.
+    const updates = current.filter(payment =>
+      !byId.get(payment.id)!.dispatch_pending || (payment.dispatch_pending && payment.status === "CREATING")
+    ).map(payment => {
       const result = byId.get(payment.id)!;
       const accepted = validTransition(payment.status, result.status);
       return { ...result, accepted, previous: payment.status, appId: payment.app_id };
@@ -178,14 +218,20 @@ async function applyObservations(observations: Observation[]) {
     const { rows } = await client.query<Payment>(`
       UPDATE payments p SET
         last_checked_at=now(),check_lease_until=NULL,
+        dispatch_pending=false,
+        -- An older lookup completing after a second callback must not
+        -- acknowledge or delay that callback's outstanding check.
+        callback_check_id=CASE WHEN p.callback_check_id=u.callback_check_id THEN NULL ELSE p.callback_check_id END,
         status=CASE WHEN u.accepted THEN u.status ELSE p.status END,
         qr=CASE WHEN u.accepted THEN COALESCE(u.qr,p.qr) ELSE p.qr END,
         updated_at=CASE WHEN u.accepted THEN now() ELSE p.updated_at END,
         check_attempts=CASE WHEN u.accepted THEN 0 ELSE p.check_attempts END,
-        next_check_at=now()+CASE WHEN u.accepted THEN interval '60 seconds' ELSE interval '1 hour' END,
-        last_error=CASE WHEN u.accepted OR u.status='PENDING' THEN NULL
+        next_check_at=CASE WHEN p.callback_check_id IS NOT NULL AND p.callback_check_id IS DISTINCT FROM u.callback_check_id
+          THEN p.next_check_at ELSE now()+CASE WHEN u.accepted THEN interval '60 seconds' ELSE interval '1 hour' END END,
+        last_error=CASE WHEN u.dispatch_pending AND u.status='FAILED' THEN 'Payment creation stopped before provider dispatch'
+          WHEN u.accepted OR u.status='PENDING' THEN NULL
           ELSE 'Provider reported a conflicting terminal state; review merchant portal' END
-      FROM jsonb_to_recordset($1) u(id uuid,status text,qr text,accepted boolean)
+      FROM jsonb_to_recordset($1) u(id uuid,status text,qr text,accepted boolean,callback_check_id uuid,dispatch_pending boolean)
       WHERE p.id=u.id RETURNING p.*
     `, [JSON.stringify(updates)]);
     const events = updates.filter(u => u.status !== u.previous).map(u => ({

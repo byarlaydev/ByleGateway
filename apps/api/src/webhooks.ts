@@ -56,6 +56,7 @@ export function unseal(value: string) {
     "aes-256-gcm",
     encryptionKey(),
     Buffer.from(iv, "hex"),
+    { authTagLength: 16 },
   );
   cipher.setAuthTag(Buffer.from(tag, "hex"));
   return Buffer.concat([
