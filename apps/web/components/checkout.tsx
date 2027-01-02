@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Button, Disclosure, DisclosureButton, DisclosurePanel } from "@headlessui/react";
 import {
   CaretDown,
   CheckCircle,
@@ -11,7 +10,7 @@ import {
 } from "@phosphor-icons/react";
 import { Brand, Weave } from "./brand";
 import PaymentQr from "./payment-qr";
-import { checkoutRemaining, checkoutRetryAt } from "../lib/checkout-window";
+import { checkoutRemaining, checkoutRetryAt, checkoutWindowSeconds } from "../lib/checkout-window";
 type Payment = {
   order_id: string;
   amount: string;
@@ -110,13 +109,11 @@ export default function Checkout({ token }: { token: string }) {
     const timer = setInterval(() => {
       if (!terminal && document.visibilityState === "visible") void load();
     }, 5000);
-    const clock = setInterval(() => setNow(Date.now()), 1000);
     return () => {
       stopped = true;
       controller.abort();
       document.removeEventListener("visibilitychange", resume);
       clearInterval(timer);
-      clearInterval(clock);
     };
   }, [token, attempt]);
   const current = verified ? payment : null;
@@ -124,6 +121,16 @@ export default function Checkout({ token }: { token: string }) {
   const paid = current?.status === "SUCCESS";
   const waiting = current && ["PENDING", "CREATING"].includes(current.status);
   const ended = waiting && checkoutRemaining(current.checkout_expires_at, now) === 0;
+  // PaymentQr owns the visible countdown. Wake the receipt only for expiry
+  // or while the retry button is counting down, including when there is no QR.
+  const expiresAt = waiting ? Date.parse(current.checkout_expires_at) : 0;
+  useEffect(() => {
+    const next = retryAt > now ? Math.min(retryAt, now + 1000) : expiresAt;
+    if (!(next > now)) return;
+    const delay = Math.min(next - Date.now(), checkoutWindowSeconds * 1000);
+    const clock = setTimeout(() => setNow(Date.now()), Math.max(0, delay));
+    return () => clearTimeout(clock);
+  }, [expiresAt, retryAt, now]);
   const sandbox = current?.mode === "sandbox";
   const title = paid
     ? "Payment received"
@@ -189,7 +196,8 @@ export default function Checkout({ token }: { token: string }) {
                   ? "Payment status could not be updated. Wait for confirmation before paying again."
                   : error}
               </p>
-              <Button
+              <button
+                type="button"
                 className="secondary"
                 disabled={retrySeconds > 0}
                 onClick={() => {
@@ -199,7 +207,7 @@ export default function Checkout({ token }: { token: string }) {
               >
                 <ArrowCounterClockwise />
                 {retrySeconds ? `Retry in ${retrySeconds}s` : "Retry connection"}
-              </Button>
+              </button>
             </div>
           )}
           {current && (
@@ -235,15 +243,15 @@ export default function Checkout({ token }: { token: string }) {
                   {current.app_name} if you need help.
                 </p>
               )}
-              <Disclosure as="div" className="mobile-order">
-                <DisclosureButton>
+              <details className="mobile-order">
+                <summary>
                   Order details <CaretDown />
-                </DisclosureButton>
-                <DisclosurePanel>
+                </summary>
+                <div>
                   {current.description && <p>{current.description}</p>}Order ID{" "}
                   <strong>{current.order_id}</strong>
-                </DisclosurePanel>
-              </Disclosure>
+                </div>
+              </details>
               {waiting && lastChecked > 0 && (
                 <p className="sync-time">
                   Last checked {new Date(lastChecked).toLocaleTimeString("en-GB")}

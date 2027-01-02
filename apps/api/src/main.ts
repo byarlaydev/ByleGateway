@@ -182,22 +182,15 @@ class GatewayController {
   }
   @Get("admin/setup") async setup(@Req() req: Request) {
     owner(req);
-    await db.query("SELECT 1");
-    const {
-      rows: [runtime],
-    } = await db.query(
-      "SELECT last_tick_at FROM gateway_runtime WHERE id='worker'",
-    );
-    const {
-      rows: [callbacks],
-    } = await db.query(
-      "SELECT max(created_at) AS last_at FROM payment_events WHERE kind='callback.verified'",
-    );
+    const { rows: [checks] } = await db.query(`
+      SELECT (SELECT last_tick_at FROM gateway_runtime WHERE id='worker') AS last_tick_at,
+             (SELECT max(created_at) FROM payment_events WHERE kind='callback.verified') AS last_at
+    `);
     return {
       database: true,
       worker: Boolean(
-        runtime &&
-        Date.now() - new Date(runtime.last_tick_at).getTime() < 120000,
+        checks.last_tick_at &&
+        Date.now() - new Date(checks.last_tick_at).getTime() < 120000,
       ),
       credentials: Boolean(
         process.env.MMPAY_APP_ID &&
@@ -212,9 +205,9 @@ class GatewayController {
         process.env.WEBHOOK_ENCRYPTION_KEY.length >= 32 &&
         !process.env.WEBHOOK_ENCRYPTION_KEY.startsWith("replace-"),
       ),
-      lastVerifiedCallback: callbacks.last_at,
+      lastVerifiedCallback: checks.last_at,
       mode: providerMode(),
-      providerVerified: Boolean(callbacks.last_at),
+      providerVerified: Boolean(checks.last_at),
     };
   }
   @Get("admin/payments/:id/events") async events(

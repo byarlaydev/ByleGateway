@@ -109,15 +109,35 @@ test("an unavailable refresh cannot resurrect a deleted app or display another w
   assert.deepEqual(reportView(history.at(-1)!, all).workspace?.apps, []);
 });
 
+test("navigation skips the typing delay even when a search is active", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { reader, requests } = dashboard();
+  const stop = reader.watch(all);
+  t.mock.timers.tick(0);
+  assert.deepEqual(requests.map(r => r.query), [all]);
+  stop();
+  const query = filtered + "&search=demo";
+  const leave = reader.watch(query);
+  t.mock.timers.tick(199);
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(1);
+  leave();
+  const next = query + "&page=2";
+  reader.watch(next);
+  t.mock.timers.tick(0);
+  assert.deepEqual(requests.map(r => r.query), [all, query, next]);
+});
+
 test("typing replaces the initial report and an immediate refresh consumes the scheduled read", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { reader, requests } = dashboard();
-  const clear = reader.watch(all);
+  const clear = reader.watch(all + "&search=d");
   t.mock.timers.tick(100);
   clear();
-  reader.watch(filtered);
+  const typed = all + "&search=de";
+  reader.watch(typed);
   t.mock.timers.tick(200);
-  assert.deepEqual(requests.map(r => r.query), [filtered]);
+  assert.deepEqual(requests.map(r => r.query), [typed]);
   const first = reader.refresh();
   requests[0].resolve(report);
   await first;

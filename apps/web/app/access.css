@@ -432,7 +432,9 @@ progress::-moz-progress-bar {
     overflow-wrap: anywhere;
     font-size: 13px;
   }
-  .mobile-order button {
+  .mobile-order summary {
+    cursor: pointer;
+    list-style: none;
     font-weight: 650;
     color: var(--blue);
     min-height: 36px;
@@ -443,7 +445,10 @@ progress::-moz-progress-bar {
   .mobile-order svg {
     width: 14px;
   }
-  .mobile-order button[data-open] svg {
+  .mobile-order summary::-webkit-details-marker {
+    display: none;
+  }
+  .mobile-order[open] svg {
     transform: rotate(180deg);
   }
   .checkout-timer {

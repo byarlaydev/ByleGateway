@@ -1,23 +1,5 @@
-import { gateways } from "./workspace";
-
-// Only generated documentation uses this mapping. Never forward a payment,
-// token, app key or checkout URL from an old workspace to the live service.
-export function integrationWebOrigin(gatewayUrl: string) {
-  const { origin, host } = new URL(gatewayUrl);
-  if (host === gateways.live.host || host === "gateway.byle.me" || host === "payment.byle.me")
-    return "https://" + gateways.live.host;
-  return origin;
-}
-
-// Byle's VPS splits the dashboard/checkout origin from the server-to-server API.
-// A single-origin deployment (e.g. Railway) serves both at the same address.
-export function gatewayApiOrigin(gatewayUrl: string) {
-  const origin = integrationWebOrigin(gatewayUrl);
-  if (origin === "https://" + gateways.live.host) return gateways.live.api;
-  if (origin === "http://127.0.0.1:3000" || origin === "http://localhost:3000")
-    return "http://127.0.0.1:4000";
-  return origin;
-}
+import { gatewayApiOrigin, integrationWebOrigin } from "./workspace";
+export { gatewayApiOrigin, integrationWebOrigin };
 
 // Only public implementation guidance belongs here. Both the owner dashboard
 // and the independent, read-only MCP transport use this contract.

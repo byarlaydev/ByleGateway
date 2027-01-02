@@ -75,6 +75,8 @@ export function reportSource(f: Filters) {
 
 export async function loadOverview(filters: Filters) {
   const { from, values } = reportSource(filters);
+  // Only row-specific filters can make pagination differ from the summary.
+  const needsCount = filters.search !== "" || filters.status !== "" || filters.attention;
   const [apps, stats, count, payments] = await Promise.all([
     // App counts are lifetime totals, independent of report filters.
     db.query(
@@ -87,7 +89,9 @@ export async function loadOverview(filters: Filters) {
        WHERE deleted_at IS NULL ORDER BY created_at DESC`,
     ),
     // The chart and the summary share the same app and date range. Aggregate
-    // the seven rolling buckets and the grand total in one pass.
+    // the seven rolling buckets and the grand total in one pass. date_part
+    // avoids per-row numeric division. Even at 365 days, double precision
+    // separates adjacent microseconds at each of the seven boundaries.
     db.query(
       `SELECT bucket, count(*) AS total,
               count(*) FILTER(WHERE status='SUCCESS') AS successful,
@@ -95,14 +99,14 @@ export async function loadOverview(filters: Filters) {
               count(*) FILTER(WHERE status IN ('CREATING','PENDING')) AS pending
        FROM (
          SELECT status,amount,
-                LEAST(6,floor(extract(epoch FROM(now()-created_at))/($1::numeric*86400/7)))::int AS bucket
+                LEAST(6,floor(date_part('epoch',now()-created_at)*7 / ($1::int*86400)))::int AS bucket
          FROM payments
          WHERE created_at>=now()-make_interval(days=>$1::int) AND ($2::uuid IS NULL OR app_id=$2)
        ) period
        GROUP BY GROUPING SETS ((bucket), ())`,
       [filters.days, filters.app],
     ),
-    db.query(`SELECT count(*) AS total ${from}`, values),
+    needsCount ? db.query(`SELECT count(*) AS total ${from}`, values) : null,
     db.query(
       `SELECT p.*,a.name AS app_name ${from}
        ORDER BY p.created_at DESC,p.id DESC LIMIT $5 OFFSET $6`,
@@ -118,7 +122,7 @@ export async function loadOverview(filters: Filters) {
     apps: apps.rows,
     payments: payments.rows.map(checkout),
     summary: { total, successful, volume, pending },
-    total: Number(count.rows[0].total),
+    total: Number(count ? count.rows[0].total : total),
     page: filters.page,
     limit: filters.limit,
     activity,

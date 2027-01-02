@@ -17,6 +17,7 @@ export function dashboardReports(
   let active: string | undefined;
   let flight: { controller: AbortController; done: Promise<void> } | undefined;
   let result: ReportSnapshot["result"];
+  let previousSearch = "";
   let debounce: ReturnType<typeof setTimeout> | undefined;
 
   function cancel() {
@@ -59,7 +60,10 @@ export function dashboardReports(
     watch(query: string) {
       cancel();
       active = query;
-      debounce = setTimeout(refresh, 200);
+      // Only pause for typing. A zero-delay task still coalesces same-turn navigation.
+      const search = new URLSearchParams(query).get("search") || "";
+      debounce = setTimeout(refresh, search && search !== previousSearch ? 200 : 0);
+      previousSearch = search;
       return () => {
         active = undefined;
         cancel();

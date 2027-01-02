@@ -32,7 +32,7 @@ async function measured(query: Record<string, string>) {
   try {
     const report = await loadOverview(reportFilters(query));
     const calls = spy.mock.calls.map(({ arguments: args }) => args as unknown as [string, unknown[]]);
-    assert.equal(calls.length, 4);
+    assert.equal(calls.length, query.search || query.status || query.attention === "true" ? 4 : 3);
     return { report, calls };
   } finally {
     spy.mock.restore();
@@ -73,6 +73,9 @@ async function verify() {
   assert.equal(large.report.apps.length, 65);
   assert.equal(large.report.apps.find((a) => a.id === id).payment_count, "6");
   assert.ok(large.report.apps.filter((a) => a.id !== id).every((a) => a.payment_count === "100"));
+  assert.equal((await measured({ app: id, page: "3", limit: "2" })).report.total, 5);
+  assert.equal((await measured({ app: id, status: "SUCCESS" })).report.total, 2);
+  assert.equal((await measured({ app: id, search: "PAID" })).report.total, 1);
   const flagged = await measured({ attention: "true", app: id });
   assert.equal(flagged.report.total, 3);
   assert.deepEqual(flagged.report.payments.map((p) => "order_id" in p && p.order_id).sort(), ["error", "paid", "stale"]);
@@ -86,7 +89,24 @@ async function verify() {
     const { rows } = await db.query("EXPLAIN (ANALYZE, FORMAT JSON, TIMING OFF) " + sql, args);
     assert.doesNotMatch(JSON.stringify(rows), /"Parent Relationship":"SubPlan"/);
   }
-  console.log("Reports passed for 1 and 65 apps, 0 and 6,406 payments, four SQL calls, no correlated subplans.");
+  const stats = large.calls.find(([sql]) => sql.includes(" AS bucket"));
+  assert.ok(stats);
+  await verifyBucketEdges(stats[0]);
+  console.log("Reports passed for 1 and 65 apps, 0 and 6,406 payments, three or four SQL calls, no correlated subplans.");
+}
+
+async function verifyBucketEdges(stats: string) {
+  // Use the same now() for the fixture and report. Bracket every boundary
+  // even when it falls between two microseconds.
+  for (const days of [7, 30, 365]) {
+    const { rows } = await db.query(`
+      WITH payments AS (
+        SELECT 'SUCCESS' AS status, NULL::uuid AS app_id, amount,
+               now() - (ceil($1::numeric*86400000000*n/7) - delta)*interval '1 microsecond' AS created_at
+        FROM generate_series(1,6) n CROSS JOIN (VALUES (1,11),(0,22)) v(delta,amount)
+      ) ${stats} ORDER BY bucket`, [days, null]);
+    assert.deepEqual(rows.map(row => row.volume), ["11", "33", "33", "33", "33", "33", "22", "198"]);
+  }
 }
 
 run().catch((error) => { console.error(error); process.exitCode = 1; });

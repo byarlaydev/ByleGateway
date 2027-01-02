@@ -1,3 +1,9 @@
+export function AppIcon({ name }: { name: string }) {
+  const letters = Array.from(name.trim().toLowerCase());
+  const tone = letters.reduce((n, letter) => (n * 31 + letter.codePointAt(0)!) % 5, 0);
+  return <span aria-hidden="true" className="app-icon" data-tone={tone}>{letters[0]?.toUpperCase()}</span>;
+}
+
 export function Brand() {
   return (
     <span className="brand">

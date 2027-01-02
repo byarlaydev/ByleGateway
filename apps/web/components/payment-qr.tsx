@@ -1,8 +1,15 @@
 "use client";
+import { getImageProps } from "next/image";
 import { useEffect, useState } from "react";
 import { DownloadSimple } from "@phosphor-icons/react";
 import QRCode from "qrcode";
 import { checkoutRemaining, checkoutWindowSeconds } from "../lib/checkout-window";
+
+// Only the separate brand asset is resized. The downloadable payment QR stays lossless.
+const { props: logo } = getImageProps({
+  src: "/mmqr-logo.png", width: 64, height: 98, quality: 90,
+  alt: "MyanmarPay MMQR", loading: "eager",
+});
 
 export default function PaymentQr({
   value,
@@ -17,15 +24,25 @@ export default function PaymentQr({
     [error, setError] = useState(""),
     [now, setNow] = useState(0);
   useEffect(() => {
-    setNow(Date.now());
-    const update = () => setNow(Date.now());
+    let clock: ReturnType<typeof setInterval> | undefined;
+    const tick = () => {
+      const time = Date.now();
+      setNow(time);
+      if (!checkoutRemaining(expiresAt, time)) clearInterval(clock);
+    };
+    const update = () => {
+      clearInterval(clock);
+      if (document.hidden) return;
+      clock = setInterval(tick, 1000);
+      tick();
+    };
     document.addEventListener("visibilitychange", update);
-    const clock = setInterval(() => setNow(Date.now()), 1000);
+    update();
     return () => {
       clearInterval(clock);
       document.removeEventListener("visibilitychange", update);
     };
-  }, []);
+  }, [expiresAt]);
   useEffect(() => {
     let active = true;
     setRender(null);
@@ -54,13 +71,7 @@ export default function PaymentQr({
     );
   return (
     <div className="payment-qr">
-      <img
-        className="mmqr-logo"
-        src="/mmqr-logo.png"
-        width={64}
-        height={98}
-        alt="MyanmarPay MMQR"
-      />
+      <img className="mmqr-logo" {...logo} />
       {error ? (
         <p role="alert">{error}</p>
       ) : image ? (

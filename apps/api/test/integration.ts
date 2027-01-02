@@ -137,6 +137,11 @@ async function run() {
       await new Promise((r) => setTimeout(r, 100));
     }
     assert.equal((await request("/admin/overview", "invalid")).status, 401);
+    const startup = (await request("/admin/setup", owner)).body;
+    assert.equal(startup.database, true);
+    assert.equal(startup.worker, false);
+    assert.equal(startup.providerVerified, false);
+    assert.equal(startup.lastVerifiedCallback, null);
     const revision = randomBytes(32).toString("hex");
     const session = await request("/admin/sessions", owner, "POST", {
       credentialVersion: revision,
@@ -432,6 +437,10 @@ async function run() {
       return 503;
     });
     assert.equal(sent, 1);
+    const setup = (await request("/admin/setup", owner)).body;
+    assert.equal(setup.worker, true);
+    assert.equal(setup.providerVerified, true);
+    assert.ok(Date.parse(setup.lastVerifiedCallback));
     assert.equal(
       (
         await db.query("SELECT attempts FROM webhook_deliveries WHERE id=$1", [

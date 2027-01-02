@@ -9,15 +9,10 @@ import {
   ArrowsClockwise, ArrowUpRight, CaretDown, Copy, DotsThree,
   Key, Prohibit, ShieldCheck, Trash, WebhooksLogo,
 } from "@phosphor-icons/react";
+import { AppIcon } from "./brand";
 import { Modal, Status } from "./controls";
 import { webhookHostname } from "./webhook-allowlist";
 import type { App } from "./models";
-
-export function AppIcon({ name }: { name: string }) {
-  const letters = Array.from(name.trim().toLowerCase());
-  const tone = letters.reduce((n, letter) => (n * 31 + letter.codePointAt(0)!) % 5, 0);
-  return <span aria-hidden="true" className="app-icon" data-tone={tone}>{letters[0]?.toUpperCase()}</span>;
-}
 
 type AppRowProps = {
   app: App;

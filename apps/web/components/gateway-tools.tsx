@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useState } from "react";
-import QRCode from "qrcode";
 import { ArrowClockwise } from "@phosphor-icons/react";
 import type { Payment } from "./models";
 async function request(path: string, method = "GET", body?: unknown) {
@@ -224,6 +223,7 @@ export function MfaSettings() {
     setBusy(true);
     setError("");
     try {
+      const { default: QRCode } = await import("qrcode");
       const data = await request("admin/mfa/begin", "POST");
       const qr = await QRCode.toDataURL(data.uri, { width: 240, margin: 2 });
       setSetup({ ...data, qr });
