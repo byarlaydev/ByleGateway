@@ -213,6 +213,38 @@ async function verify() {
   const audit = JSON.stringify((await db.query("SELECT * FROM admin_audit")).rows);
   for (const secret of [chatId, token, sealed, "@new_channel"]) assert.ok(!audit.includes(secret));
 
+  // The test button and verified payment alerts use the same bot. Neither
+  // a settings update nor another in-flight job may shorten its cooldown.
+  await db.query("UPDATE telegram_settings SET last_test_at=NULL");
+  const current = await telegramSettings();
+  code = 429;
+  await assert.rejects(testTelegram(current.version), /slower/);
+  const cooldownPayment = await payment("ORDER-COOLDOWN");
+  await reconcile(cooldownPayment);
+  code = 200;
+  const beforeCooldown = messages.length;
+  await deliverTelegram();
+  assert.equal(messages.length, beforeCooldown, "A throttled test must delay payment alerts");
+  const edited = await saveTelegram({ ...config, statuses: current.statuses.slice().reverse(), version: current.version });
+  await deliverTelegram();
+  assert.equal(messages.length, beforeCooldown, "Changing filters must preserve the bot cooldown");
+  await db.query("UPDATE telegram_settings SET retry_at=NULL,last_test_at=NULL");
+  // The test request finishes first with a 45-second hold. A concurrent
+  // worker's later, shorter response must not override that deadline.
+  code = 429;
+  await deliverTelegram(async () => {
+    await assert.rejects(testTelegram(edited.version), /slower/);
+    return { ok: false, retryable: true, retryAfter: 1, reason: "Throttled" };
+  });
+  const cooldown = await db.query("SELECT retry_at>now()+interval '35 seconds' AS waiting FROM telegram_settings");
+  assert.equal(cooldown.rows[0].waiting, true);
+  assert.equal((await state(cooldownPayment))[0].last_error, "Throttled");
+  code = 200;
+  await db.query("UPDATE telegram_settings SET retry_at=NULL");
+  await db.query("UPDATE telegram_deliveries SET next_attempt_at=now() WHERE state='PENDING'");
+  await deliverTelegram();
+  assert.equal((await state(cooldownPayment))[0].state, "DELIVERED");
+
   // Measure pg.Client calls so statements inside transactions count too.
   const second = randomUUID();
   await db.query("INSERT INTO apps(id,name,key_hash,key_prefix) VALUES($1,'Second','hash2','key')", [second]);

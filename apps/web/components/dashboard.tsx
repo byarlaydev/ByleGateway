@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   Field,
@@ -52,7 +52,8 @@ import {
   type AppScope,
 } from "../lib/workspace";
 import PaymentQr from "./payment-qr";
-import { Summary, money, type Report } from "./report";
+import { Summary, money } from "./report";
+import { dashboardReports, reportView, type ReportSnapshot } from "../lib/dashboard-reports";
 import { Brand } from "./brand";
 import { Filter, Modal, Status } from "./controls";
 import type { App } from "./models";
@@ -95,12 +96,13 @@ const when = (date: string) =>
     minute: "2-digit",
     timeZone: "Asia/Yangon",
   });
-async function api(path: string, method = "GET", body?: unknown) {
+async function api(path: string, method = "GET", body?: unknown, signal?: AbortSignal) {
+  const deadline = AbortSignal.timeout(15000);
   const response = await fetch("/api/" + path, {
     method,
     headers: { "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(15000),
+    signal: signal && AbortSignal.any ? AbortSignal.any([signal, deadline]) : deadline,
   });
   if (response.status === 401) window.location.reload();
   const data = await response.json();
@@ -141,12 +143,12 @@ export default function Dashboard({
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
   const [pageIndex, setPageIndex] = useState(1);
-  const [report, setReport] = useState<Report | null>(null);
-  const [reportError, setReportError] = useState("");
-  const [refreshing, setRefreshing] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState(now);
+  const [snapshot, setSnapshot] = useState<ReportSnapshot>({ refreshing: false });
+  const [reports] = useState(() => dashboardReports(
+    (query, signal) => api("admin/overview?" + query, "GET", undefined, signal),
+    details, setSnapshot,
+  ));
   const [gatewayOrigin, setGatewayOrigin] = useState("");
-  const loadId = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const hasDialog = Boolean(adding || detail || secret || revoking || deleting);
   const overview = page === "Overview";
@@ -161,47 +163,30 @@ export default function Dashboard({
     page: String(pageIndex),
     limit: overview ? "5" : "25",
   }).toString();
-  const load = useCallback(async () => {
-    const id = ++loadId.current;
-    const selection = details.revision;
-    setRefreshing(true);
-    try {
-      const data: Report = await api("admin/overview?" + reportQuery);
-      if (id !== loadId.current) return;
-      setReport(data);
-      if (pageIndex > 1 && !data.payments.length) setPageIndex(1);
-      setLastUpdated(Date.now());
-      setReportError("");
-      void details.report(data.payments, selection);
-    } catch (e) {
-      if (id === loadId.current) {
-        setReportError((e as Error).message);
-        details.failed(selection);
-        if ((e as { scopeError?: string }).scopeError) setReport(null);
-      }
-    } finally {
-      if (id === loadId.current) setRefreshing(false);
-    }
-  }, [reportQuery, pageIndex, details]);
+  const { workspace: report, transactions, summary, error: reportError } = reportView(snapshot, reportQuery);
+  const lastUpdated = snapshot.result?.updatedAt ?? now;
+  const refreshing = snapshot.refreshing || (!transactions && !reportError);
+  const needsReport = reporting || keys;
   useEffect(() => {
     setGatewayOrigin(window.location.origin);
   }, []);
   useEffect(() => {
-    const timer = setTimeout(load, 200);
-    const resume = () => { if (!document.hidden) void load(); };
+    if (pageIndex > 1 && transactions && !transactions.payments.length) setPageIndex(1);
+  }, [pageIndex, transactions]);
+  useEffect(() => {
+    if (!needsReport) return;
+    const stop = reports.watch(reportQuery);
+    const resume = () => { if (!document.hidden) void reports.refresh(); };
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("pageshow", resume);
-    const refresh = setInterval(() => {
-      if (!document.hidden) void load();
-    }, 30000);
+    const refresh = setInterval(resume, 30000);
     return () => {
-      clearTimeout(timer);
       clearInterval(refresh);
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("pageshow", resume);
-      loadId.current++;
+      stop();
     };
-  }, [load, keys]);
+  }, [reports, reportQuery, needsReport]);
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (
@@ -294,7 +279,7 @@ export default function Dashboard({
     void action(async () => {
       const app = await api("admin/apps", "POST", { name: name.trim() });
       showSecret(app.name, app.key);
-      await load();
+      await reports.changed();
     });
   }
   function claimSecret(app: App, kind: "key" | "webhook-secret") {
@@ -303,7 +288,7 @@ export default function Dashboard({
         const result = await api(`admin/apps/${app.id}/claim-${kind}`, "POST", {});
         showSecret(app.name, kind === "key" ? result.key : result.secret);
       } finally {
-        await load();
+        await reports.changed();
       }
     });
   }
@@ -318,9 +303,8 @@ export default function Dashboard({
         window.location.replace(backToApps);
         return;
       }
-      setReport((old) => old && { ...old, apps: old.apps.filter((app) => app.id !== deleting.id) });
       setToast("Application deleted. Transaction history kept.");
-      await load();
+      await reports.changed(deleting.id);
     });
   }
   function logout() {
@@ -380,7 +364,7 @@ const payment = await response.json();`;
               {scope && <a className="primary" href={backToApps} referrerPolicy="no-referrer">
                 <CaretLeft /> Back to apps
               </a>}
-              <button className={scope ? "text-link" : "primary"} onClick={load} disabled={refreshing}>
+              <button className={scope ? "text-link" : "primary"} onClick={reports.refresh} disabled={refreshing}>
                 Retry
               </button>
             </>
@@ -392,7 +376,8 @@ const payment = await response.json();`;
       </main>
     );
 
-  const { apps, configured, total, mode, payments } = report;
+  const { apps, configured, mode } = report;
+  const { total = 0, payments = [] } = transactions ?? {};
   const live = configured && mode === "live";
   const modeLabel = live ? "Live" : "this gateway";
   function openTransactions(app: App) {
@@ -554,7 +539,7 @@ const payment = await response.json();`;
               {!scope && <h1>{page}</h1>}
               {reporting && (
                 <div className="fresh">
-                  <span>
+                  {transactions && <span>
                     Updated{" "}
                     {new Date(lastUpdated).toLocaleTimeString("en-GB", {
                       timeZone: "Asia/Yangon",
@@ -562,13 +547,13 @@ const payment = await response.json();`;
                       minute: "2-digit",
                     })}{" "}
                     MMT
-                  </span>
+                  </span>}
                   <button
                     className="icon-button"
                     disabled={refreshing}
                     aria-label="Refresh report"
                     title="Refresh report"
-                    onClick={load}
+                    onClick={reports.refresh}
                   >
                     <ArrowClockwise />
                   </button>
@@ -608,10 +593,10 @@ const payment = await response.json();`;
               </div>
             )}
           </div>}
-          {reportError && (
+          {needsReport && reportError && (
             <div className="form-error" role="alert">
-              Couldn’t update the report. Showing the last results.{" "}
-              <button className="text-link" onClick={load} disabled={refreshing}>
+              {transactions ? "Couldn’t update the report. Showing the last results." : "Couldn’t load these results."}{" "}
+              <button className="text-link" onClick={reports.refresh} disabled={refreshing}>
                 Retry
               </button>
             </div>
@@ -635,9 +620,9 @@ const payment = await response.json();`;
                   Review delayed confirmations, reconciliation errors and failed webhook deliveries.
                 </p>
               )}
-              {page !== "Needs attention" && (
+              {page !== "Needs attention" && summary && (
                 <Summary
-                  report={report}
+                  report={summary}
                   days={Number(range)}
                   end={lastUpdated}
                   showTransactions={
@@ -653,7 +638,7 @@ const payment = await response.json();`;
                   <div>
                     <h2>
                       {overview ? "Recent transactions" : "Payments"}{" "}
-                      <span className="count">{money(total)}</span>
+                      {transactions && <span className="count">{money(total)}</span>}
                     </h2>
                   </div>
                   <div className="table-tools">
@@ -663,6 +648,7 @@ const payment = await response.json();`;
                         ref={searchRef}
                         aria-label="Search transactions"
                         placeholder="Search transactions"
+                        maxLength={200}
                         value={search}
                         onChange={(e) => {
                           setSearch(e.target.value);
@@ -749,7 +735,10 @@ const payment = await response.json();`;
                     ))}
                   </tbody>
                 </table>
-                {!payments.length && (
+                {!transactions && !reportError && (
+                  <div className="empty" role="status">Loading payments…</div>
+                )}
+                {transactions && !payments.length && (
                   <div className="empty" role="status">
                     {search || status !== "All statuses" || appFilter !== "all"
                       ? <><MagnifyingGlass /><h3>No matching payments</h3></>
@@ -790,7 +779,7 @@ const payment = await response.json();`;
                   </div>
                 )}
                 <div className="table-footer">
-                  <span>
+                  {transactions && <span>
                     {total
                       ? (pageIndex - 1) * 25 +
                         1 +
@@ -799,7 +788,7 @@ const payment = await response.json();`;
                         " of " +
                         money(total)
                       : "0 transactions"}
-                  </span>
+                  </span>}
                   {overview ? (
                     <button className="text-link" onClick={() => navigate("Transactions", { app: appFilter, days: range, search, status })}>
                       View all transactions <ArrowRight />
@@ -912,7 +901,7 @@ const payment = await response.json();`;
                   }}
                   onClaim={(kind) => claimSecret(a, kind)}
                   onAllowlist={setAllowlistFor}
-                  onChange={load}
+                  onChange={reports.changed}
                   onSecret={(key) => showSecret(a.name, key)}
                   onCopy={copy}
                   api={api}
@@ -1192,7 +1181,7 @@ const payment = await response.json();`;
                 onClick={() =>
                   action(async () => {
                     await details.refresh();
-                    await load();
+                    await reports.changed();
                     setToast("Payment status updated");
                   })
                 }
@@ -1255,7 +1244,7 @@ const payment = await response.json();`;
                     action(async () => {
                       await api("admin/apps/" + revoking.id + "/key", "DELETE");
                       setRevoking(null);
-                      await load();
+                      await reports.changed();
                       setToast("API key revoked");
                     })
                   }

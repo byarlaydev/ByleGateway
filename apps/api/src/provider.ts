@@ -1,4 +1,4 @@
-import { BadRequestException, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ServiceUnavailableException } from "@nestjs/common";
 import { MMPaySDK } from "mmpay-node-sdk";
 // MyanMyanPay accepts at most 32 characters; retain the complete UUID without hyphens.
 export function providerReference(id: string) {
@@ -12,6 +12,30 @@ export function gatewayReference(id: string) {
   providerReference(id);
   return id.toLowerCase();
 }
+
+// Both QR creation and subsequent lookups must match the reserved whole-MMK
+// amount. Some responses use a decimal string. Check it before JS coercion
+// can hide a fractional difference or accept an array as an amount.
+export function validateProviderPayment(
+  expected: { id: string; amount: string | number },
+  result: { orderId: string; amount: unknown; currency?: string; status: string; qr?: string },
+) {
+  const amount = result.amount;
+  if (
+    result.orderId !== providerReference(expected.id) ||
+    !(typeof amount === "number" || (typeof amount === "string" && /^\d{1,9}(?:\.0+)?$/.test(amount))) ||
+    Number(amount) !== Number(expected.amount) ||
+    ("currency" in result && result.currency !== "MMK")
+  )
+    throw new ConflictException("Provider payment details do not match");
+  if (!["PENDING", "SUCCESS", "FAILED", "EXPIRED", "CANCELLED", "REFUNDED"].includes(result.status))
+    throw new ServiceUnavailableException("Unknown provider payment status");
+  // Reject malformed text before it can invalidate an entire SQL batch.
+  if (result.qr != null && (typeof result.qr !== "string" || /[\u0000\uD800-\uDFFF]/u.test(result.qr)))
+    throw new ServiceUnavailableException("Invalid provider payment QR");
+  return { status: result.status, qr: result.qr?.trim() ? result.qr : null };
+}
+
 export function provider() {
   if (process.env.NODE_ENV === "production" && providerMode() === "sandbox")
     throw new ServiceUnavailableException("The deployed gateway requires live MyanMyanPay credentials.");

@@ -1,11 +1,27 @@
 import { config } from "dotenv";
 import { resolve } from "node:path";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 config({ path: resolve(__dirname, "../../../.env") });
 export const db = new Pool({
   connectionString: process.env.DATABASE_URL,
   connectionTimeoutMillis: 5000,
 });
+
+export async function transaction<T>(run: (client: PoolClient) => Promise<T>) {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await run(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export const schema = `
 CREATE TABLE IF NOT EXISTS apps (
  id uuid PRIMARY KEY, name text NOT NULL, key_hash text UNIQUE NOT NULL,

@@ -61,3 +61,20 @@ test("stale loads cannot reopen a closed drawer, replace a new selection or undo
   assert.equal(history.at(-1)?.sync, "unavailable");
   assert.equal(history.at(-1)?.qr, undefined);
 });
+
+test("a report started during a provider check cannot restore an unpaid QR after confirmation", async () => {
+  const history: (PaymentDetail | null)[] = [];
+  let confirm!: (p: typeof payment) => void;
+  const reader = paymentDetailReader(async (_, method) => {
+    if (method === "POST") return new Promise<typeof payment>(done => { confirm = done; });
+    return payment;
+  }, value => history.push(value));
+  await reader.open(payment);
+  const checking = reader.refresh();
+  const during = reader.revision;
+  confirm({ ...payment, status: "SUCCESS", qr: "" });
+  await checking;
+  await reader.report([payment], during);
+  assert.equal(history.at(-1)?.status, "SUCCESS");
+  assert.ok(!history.at(-1)?.qr);
+});

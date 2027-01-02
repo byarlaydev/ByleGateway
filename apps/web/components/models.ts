@@ -25,3 +25,13 @@ export type Payment = {
   last_error?: string | null;
   checkout_expires_at?: string;
 };
+
+export type Report = {
+  summary: { total: string; successful: string; volume: string; pending: string };
+  total: number;
+  activity: number[];
+  mode: string;
+  configured: boolean;
+  apps: App[];
+  payments: Payment[];
+};

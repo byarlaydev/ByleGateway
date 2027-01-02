@@ -26,7 +26,7 @@ Create body:
 
 `orderId` is 1–100 ASCII letters/digits/dots/underscores/hyphens. `amount` is an integer from 1 to 100,000,000 whole kyat. Optional `currency` must be `MMK`; optional `description` is at most 200 characters. Reusing an order with changed amount or description returns 409. A retry never silently creates another provider payment.
 
-Payment responses contain `id`, `app_id`, `order_id`, `amount`, `currency`, `status`, `qr`, `description`, creation/update/check timestamps, `checkout_expires_at`, `checkout_url`, and reconciliation metadata. `checkout_token` is never returned as a separate field. `qr`/`checkout_url` may be null for incomplete/legacy records. Migration backfills checkout tokens on older records. Status values: CREATING, PENDING, SUCCESS, FAILED, EXPIRED, CANCELLED, REFUNDED.
+Payment responses contain `id`, `app_id`, `order_id`, `amount`, `currency`, `status`, `qr`, `description`, creation/update/check timestamps, `checkout_expires_at`, `checkout_url`, and reconciliation metadata. `checkout_token` is never returned as a separate field. `qr`/`checkout_url` may be null for incomplete/legacy records. After the checkout window closes or the payment reaches a final status, `qr` is null. Continue checking the payment status for late confirmations. Migration backfills checkout tokens on older records. Status values: CREATING, PENDING, SUCCESS, FAILED, EXPIRED, CANCELLED, REFUNDED.
 
 ## Public checkout
 
@@ -43,7 +43,7 @@ The Next.js checkout is `/checkout/:token`, polling through `/api/checkout/:toke
 | GET    | `/admin/overview`              | Filtered page, database-wide summary, 7 activity buckets, app metadata and environment                    |
 | GET    | `/admin/payments/export`       | Stream all matching payments as CSV, without a page cap                                                   |
 | GET    | `/admin/setup`                 | Database connectivity, worker freshness, credential presence, HTTPS origin checks, last verified callback |
-| POST   | `/admin/apps`                  | Body `{ "name": "Byle Store" }`; return app and one-time key                                              |
+| POST   | `/admin/apps`                  | Body `{ "name": "Byle Store" }`; return app and one-time key. Duplicate names ignoring case return 409                                              |
 | POST   | `/admin/apps/:id/rotate-key`   | Immediately invalidate old key, activate replacement on same app; return one-time key                     |
 | DELETE | `/admin/apps/:id`              | Owner only. Send `{ "name": "Byle Store" }` with the exact app name. Returns `{ "deleted": true }`. |
 | DELETE | `/admin/apps/:id/key`          | Revoke app key without deleting history                                                                   |

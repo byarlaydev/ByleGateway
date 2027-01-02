@@ -1,12 +1,10 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { auditLog } from "./audit";
-import { db } from "./db";
+import { transaction } from "./db";
 
 // Keep the app ID and name for receipts and transaction reports. Never remove payments.
 export async function deleteApp(id: string, name: unknown) {
-  const client = await db.connect();
-  try {
-    await client.query("BEGIN");
+  return transaction(async (client) => {
     const {
       rows: [app],
     } = await client.query("SELECT name FROM apps WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", [
@@ -43,12 +41,6 @@ export async function deleteApp(id: string, name: unknown) {
     // Historical attempts remain visible, but there is no longer a signing secret to reuse.
     await client.query("UPDATE webhook_deliveries SET secret='' WHERE app_id=$1", [id]);
     await auditLog("app.deleted", { appId: id, name: app.name }, client);
-    await client.query("COMMIT");
     return { deleted: true };
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
 }

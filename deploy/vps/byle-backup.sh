@@ -1,5 +1,5 @@
 #!/bin/bash
-# Daily encrypted backup of the Byle Gateway PostgreSQL database.
+# Legacy plain dump for the retired byle-production database only. See byle-live-backup.sh for Live.
 # Installed at /usr/local/sbin/byle-backup.sh on the VPS, run via cron.
 set -euo pipefail
 

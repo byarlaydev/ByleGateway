@@ -9,6 +9,7 @@
     "test": "tsx --test test/*.test.ts",
     "db:migrate": "tsx src/migrate.ts",
     "test:telegram": "tsx test/telegram.integration.ts",
+    "test:owner": "tsx test/owner.integration.ts",
     "test:reports": "tsx test/reports.integration.ts",
     "test:integration": "npm run build && tsx test/integration.ts"
   },

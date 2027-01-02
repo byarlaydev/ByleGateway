@@ -7,7 +7,8 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import * as OTPAuth from "otpauth";
-import { db } from "./db";
+import type { PoolClient } from "pg";
+import { db, transaction } from "./db";
 import { auditLog } from "./audit";
 
 function encryptionKey() {
@@ -71,9 +72,9 @@ function freshRecovery() {
     hashes: codes.map(hashRecoveryCode),
   };
 }
-async function state() {
-  const { rows: [row] } = await db.query(
-    "SELECT * FROM owner_mfa WHERE id='owner'",
+async function state(client?: PoolClient) {
+  const { rows: [row] } = await (client ?? db).query(
+    "SELECT * FROM owner_mfa WHERE id='owner'" + (client ? " FOR UPDATE" : ""),
   );
   return row as {
     enabled: boolean;
@@ -98,7 +99,17 @@ export async function mfaStatus() {
     recoveryRemaining: row.recovery.length,
   };
 }
-async function consumeFactor(row: Awaited<ReturnType<typeof state>>, code: string, now = Date.now()) {
+type State = Awaited<ReturnType<typeof state>>;
+async function recordFailure(client: PoolClient, row: State, now: number) {
+  // Epoch means no cooldown has been issued. A completed cooldown starts a new count.
+  const failures = row.blocked_until.getTime() > 0 ? 1 : row.failed_attempts + 1;
+  await client.query(
+    "UPDATE owner_mfa SET failed_attempts=$1,blocked_until=$2 WHERE id='owner'",
+    [failures, failures >= 5 ? new Date(now + 60000) : new Date(0)],
+  );
+}
+
+async function consumeFactor(client: PoolClient, row: State, code: string, now = Date.now()) {
   if (new Date(row.blocked_until).getTime() > now) return false;
   const value = normalizedCode(code);
   const digest = hashRecoveryCode(value);
@@ -110,11 +121,11 @@ async function consumeFactor(row: Awaited<ReturnType<typeof state>>, code: strin
   if (recoveryIndex >= 0) {
     const codes = [...row.recovery];
     codes.splice(recoveryIndex, 1);
-    await db.query(
+    await client.query(
       "UPDATE owner_mfa SET recovery=$1,failed_attempts=0,blocked_until='epoch' WHERE id='owner'",
       [JSON.stringify(codes)],
     );
-    await auditLog("mfa.recovery_code_used");
+    await auditLog("mfa.recovery_code_used", {}, client);
     return true;
   }
   let counter: number | null = null;
@@ -122,82 +133,78 @@ async function consumeFactor(row: Awaited<ReturnType<typeof state>>, code: strin
     counter = row.secret ? counterFor(unseal(row.secret), value, now) : null;
   } catch {}
   if (counter !== null && counter > row.last_counter) {
-    await db.query(
+    await client.query(
       "UPDATE owner_mfa SET last_counter=$1,failed_attempts=0,blocked_until='epoch' WHERE id='owner'",
       [counter],
     );
     return true;
   }
-  const failures =
-    new Date(row.blocked_until).getTime() <= now ? 1 : row.failed_attempts + 1;
-  await db.query(
-    "UPDATE owner_mfa SET failed_attempts=$1,blocked_until=$2 WHERE id='owner'",
-    [failures, failures >= 5 ? new Date(now + 60000) : new Date(0)],
-  );
+  await recordFailure(client, row, now);
   return false;
 }
-export async function verifyOwnerMfa(code: unknown) {
-  const row = await state();
-  if (!row.enabled) return true;
-  if (typeof code !== "string" || !code.trim() || code.length > 100)
-    return false;
-  return consumeFactor(row, code);
+
+// Keep the owner row locked through session issuance. The caller commits a denial
+// before responding, so the failure counter and cooldown survive an invalid code.
+export async function verifyOwnerMfa(client: PoolClient, code: unknown) {
+  const row = await state(client);
+  if (!row.enabled) return { status: "verified", version: null } as const;
+  if (typeof code !== "string" || !code.trim()) return { status: "required" } as const;
+  if (code.length > 100 || !(await consumeFactor(client, row, code)))
+    return { status: "denied" } as const;
+  return { status: "verified", version: row.version } as const;
 }
+
 export async function beginMfa() {
-  encryptionKey();
-  const row = await state();
-  if (row.enabled) throw new BadRequestException("MFA is already enabled.");
   const secret = new OTPAuth.Secret({ size: 20 }).base32;
-  await db.query(
-    "UPDATE owner_mfa SET pending=$1,pending_until=now()+interval '10 minutes' WHERE id='owner'",
+  const { rowCount } = await db.query(
+    "UPDATE owner_mfa SET pending=$1,pending_until=now()+interval '10 minutes' WHERE id='owner' AND NOT enabled",
     [seal(secret)],
   );
+  if (!rowCount) throw new BadRequestException("MFA is already enabled.");
   return { secret, uri: authenticator(secret).toString() };
 }
+
 export async function enableMfa(code: unknown) {
   if (typeof code !== "string" || code.length > 100)
     throw new BadRequestException("Enter your authenticator code.");
-  const row = await state();
-  if (row.enabled || !row.pending || !row.pending_until || new Date(row.pending_until).getTime() < Date.now())
-    throw new BadRequestException("Setup expired. Start again.");
-  if (new Date(row.blocked_until).getTime() > Date.now())
-    throw new UnauthorizedException("Wait a minute before trying again.");
-  const secret = unseal(row.pending);
-  const counter = counterFor(secret, normalizedCode(code));
-  if (counter === null) {
-    const failures = row.failed_attempts + 1;
-    await db.query(
-      "UPDATE owner_mfa SET failed_attempts=$1,blocked_until=$2 WHERE id='owner'",
-      [failures, failures >= 5 ? new Date(Date.now() + 60000) : new Date(0)],
+  const result = await transaction(async (client) => {
+    const row = await state(client);
+    const now = Date.now();
+    if (row.enabled || !row.pending || !row.pending_until || row.pending_until.getTime() <= now)
+      throw new BadRequestException("Setup expired. Start again.");
+    if (row.blocked_until.getTime() > now)
+      throw new UnauthorizedException("Wait a minute before trying again.");
+    const counter = counterFor(unseal(row.pending), normalizedCode(code), now);
+    if (counter === null) {
+      await recordFailure(client, row, now);
+      return null;
+    }
+    const recovery = freshRecovery();
+    await client.query(
+      "UPDATE owner_mfa SET enabled=true,secret=pending,pending=NULL,pending_until=NULL,last_counter=$1,recovery=$2,version=version+1,failed_attempts=0,blocked_until='epoch' WHERE id='owner'",
+      [counter, JSON.stringify(recovery.hashes)],
     );
-    throw new UnauthorizedException("Invalid authenticator code.");
-  }
-  const recovery = freshRecovery();
-  await db.query(
-    "UPDATE owner_mfa SET enabled=true,secret=pending,pending=NULL,pending_until=NULL,last_counter=$1,recovery=$2,version=version+1,failed_attempts=0,blocked_until='epoch' WHERE id='owner'",
-    [counter, JSON.stringify(recovery.hashes)],
-  );
-  await auditLog("mfa.enabled");
-  return { codes: recovery.codes };
+    await auditLog("mfa.enabled", {}, client);
+    return { codes: recovery.codes };
+  });
+  if (!result) throw new UnauthorizedException("Invalid authenticator code.");
+  return result;
 }
-export async function changeMfa(
-  action: "disable" | "recovery",
-  code: unknown,
-) {
+
+export async function changeMfa(action: "disable" | "recovery", code: unknown) {
   if (typeof code !== "string" || code.length > 100)
     throw new BadRequestException("Enter your authenticator or recovery code.");
-  const row = await state();
-  if (!row.enabled || !(await consumeFactor(row, code)))
-    throw new UnauthorizedException("Invalid authenticator or recovery code.");
-  const recovery = action === "recovery" ? freshRecovery() : { codes: [], hashes: [] };
-  await db.query(
-    "UPDATE owner_mfa SET enabled=$1,secret=$2,recovery=$3,version=version+1 WHERE id='owner'",
-    [
-      action === "disable" ? false : true,
-      action === "disable" ? null : row.secret,
-      JSON.stringify(recovery.hashes),
-    ],
-  );
-  await auditLog(action === "disable" ? "mfa.disabled" : "mfa.recovery_regenerated");
-  return { codes: recovery.codes };
+  const result = await transaction(async (client) => {
+    const row = await state(client);
+    if (!row.enabled || !(await consumeFactor(client, row, code))) return null;
+    const recovery = action === "recovery" ? freshRecovery() : { codes: [], hashes: [] };
+    await client.query(
+      "UPDATE owner_mfa SET enabled=$1,secret=$2,recovery=$3,version=version+1 WHERE id='owner'",
+      [action === "recovery", action === "disable" ? null : row.secret, JSON.stringify(recovery.hashes)],
+    );
+    await auditLog(action === "disable" ? "mfa.disabled" : "mfa.recovery_regenerated", {}, client);
+    return { codes: recovery.codes };
+  });
+  if (!result) throw new UnauthorizedException("Invalid authenticator or recovery code.");
+  return result;
 }

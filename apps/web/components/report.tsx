@@ -9,17 +9,7 @@ import {
   ArrowUpRight,
   ChartLine,
 } from "@phosphor-icons/react";
-import type { App, Payment } from "./models";
-
-export type Report = {
-  summary: { total: string; successful: string; volume: string; pending: string };
-  total: number;
-  activity: number[];
-  mode: string;
-  configured: boolean;
-  apps: App[];
-  payments: Payment[];
-};
+import type { Report } from "./models";
 
 export function money(value: number | string) {
   return new Intl.NumberFormat("en-US").format(

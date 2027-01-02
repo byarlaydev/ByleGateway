@@ -14,30 +14,31 @@ import {
   Query,
   Res,
   UnauthorizedException,
-  ConflictException,
-  ServiceUnavailableException,
 } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
-import { randomBytes, randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import type { RawBodyRequest } from "@nestjs/common";
 import { db } from "./db";
 import { deleteApp } from "./delete-app";
 import { sandboxSession } from "./sandbox-sessions";
 import {
-  applicationName, claimAppKey, createMcpApplication, generateAppKey,
+  claimAppKey, createMcpApplication,
   issueMcpToken, listMcpTokens, mcpAccess, revokeMcpToken,
 } from "./mcp-apps";
-import { assertSame, equal, hash, paymentInput, publicHttpsOrigin, verifyCallback } from "./rules";
-import { provider, providerMode, upstream, providerReference, gatewayReference } from "./provider";
-import { cancelPayment, checkout, event, find, reconcile, reconcileCallback, uuid } from "./payments";
-import { loadOverview, reportFilters, reportSource } from "./reports";
+import { equal, hash, publicHttpsOrigin, verifyCallback } from "./rules";
+import { providerMode, gatewayReference } from "./provider";
+import { createPayment } from "./create-payment";
+import { cancelPayment, checkout, find, publicCheckout, reconcile, reconcileCallback, uuid } from "./payments";
+import { loadOverview, reportFilters } from "./reports";
+import { exportPayments } from "./payment-export";
 import { startWorker } from "./worker";
+import { requestWebhookResend } from "./webhook-delivery";
 import { GatewayRateLimits } from "./rate-limits";
 import { claimWebhookSecret, mcpWebhook } from "./mcp-webhooks";
-import { seal, approveWebhookUrl, generateWebhookSecret } from "./webhooks";
+import { configureAppWebhook, createApplication, revokeAppKey, rotateAppKey } from "./applications";
 import { listWebhookHosts, changeWebhookHost } from "./webhook-hosts";
-import { beginMfa, changeMfa, enableMfa, mfaStatus, verifyOwnerMfa } from "./mfa";
+import { beginMfa, changeMfa, enableMfa, mfaStatus } from "./mfa";
+import { createOwnerSession, currentOwnerSession, revokeOwnerSession } from "./owner-sessions";
 import { auditLog, recentAudit } from "./audit";
 import { telegramSettings, saveTelegram, testTelegram } from "./telegram";
 const owner = (req: Request) => {
@@ -65,53 +66,15 @@ class GatewayController {
     @Body() body: { credentialVersion?: unknown; code?: unknown },
   ) {
     owner(req);
-    if (
-      typeof body?.credentialVersion !== "string" ||
-      !/^[a-f0-9]{64}$/.test(body.credentialVersion)
-    )
-      throw new BadRequestException("Invalid credential revision");
-    const { rows: [status] } = await db.query(
-      "SELECT enabled,version FROM owner_mfa WHERE id='owner'",
-    );
-    if (status.enabled) {
-      if (typeof body.code !== "string" || !body.code.trim())
-        return { mfaRequired: true };
-      if (!(await verifyOwnerMfa(body.code))) {
-        await auditLog("session.mfa_failed");
-        throw new UnauthorizedException("Invalid verification code");
-      }
-    }
-    const token = randomBytes(32).toString("hex");
-    await db.query(
-      "DELETE FROM owner_sessions WHERE expires_at<=now() OR credential_version<>$1",
-      [body.credentialVersion],
-    );
-    // Bind only an actual factor verification to this revision. If MFA
-    // changed during sign-in, restart instead of inheriting its new state.
-    const { rowCount } = await db.query(
-      `INSERT INTO owner_sessions(token_hash,credential_version,mfa_version)
-       SELECT $1, $2, CASE WHEN enabled THEN version END FROM owner_mfa
-       WHERE id='owner' AND enabled=$3 AND version=$4`,
-      [hash(token), body.credentialVersion, status.enabled, status.version],
-    );
-    if (!rowCount) throw new UnauthorizedException();
-    await auditLog("session.created");
-    return { token };
+    return createOwnerSession(body?.credentialVersion, body?.code);
   }
   @Get("admin/sessions/current") async session(@Req() req: Request) {
     owner(req);
-    const token = String(req.headers["x-owner-session"] || ""),
-      version = String(req.headers["x-credential-version"] || "");
-    if (!/^[a-f0-9]{64}$/.test(token) || !/^[a-f0-9]{64}$/.test(version))
-      throw new UnauthorizedException();
-    const { rowCount } = await db.query(
-      `SELECT 1 FROM owner_sessions s JOIN owner_mfa m ON m.id='owner'
-       WHERE s.token_hash=$1 AND s.credential_version=$2 AND s.expires_at>now()
-         AND (NOT $3::boolean OR NOT m.enabled OR s.mfa_version=m.version)`,
-      [hash(token), version, req.headers["x-require-owner-mfa"] === "true"],
+    return currentOwnerSession(
+      String(req.headers["x-owner-session"] || ""),
+      String(req.headers["x-credential-version"] || ""),
+      req.headers["x-require-owner-mfa"] === "true",
     );
-    if (!rowCount) throw new UnauthorizedException();
-    return { authenticated: true };
   }
   @Post("admin/sessions/sandbox/:action") @HttpCode(200) async sandboxAccess(
     @Req() req: Request, @Param("action") action: string, @Body() body: Record<string, unknown>,
@@ -124,11 +87,7 @@ class GatewayController {
   }
   @Delete("admin/sessions/current") async deleteSession(@Req() req: Request) {
     owner(req);
-    await db.query("DELETE FROM owner_sessions WHERE token_hash=$1", [
-      hash(String(req.headers["x-owner-session"] || "")),
-    ]);
-    await auditLog("session.signed_out");
-    return { revoked: true };
+    return revokeOwnerSession(String(req.headers["x-owner-session"] || ""));
   }
   @Get("health") async health() {
     await db.query("SELECT 1");
@@ -219,80 +178,7 @@ class GatewayController {
     @Query() query: Record<string, string>,
   ) {
     owner(req);
-    await auditLog("payments.exported", { filters: query });
-    const { from, values } = reportSource(reportFilters(query));
-    const client = await db.connect();
-    res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader(
-      "Content-Disposition",
-      'attachment; filename="byle-transactions.csv"',
-    );
-    const csv = (value: unknown) =>
-      '"' +
-      String(value ?? "")
-        .replace(/^\s*[=+@-]/, "'$&")
-        .replaceAll('"', '""') +
-      '"';
-    try {
-      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-      res.write("Order,Application,Amount,Currency,Status,Created\n");
-      // A transaction-scoped cursor runs the filtered query once, including
-      // any failed-delivery join, while retaining bounded response batches.
-      await client.query(
-        `DECLARE payment_export NO SCROLL CURSOR FOR
-         SELECT p.order_id,a.name,p.amount,p.currency,p.status,p.created_at
-         ${from} ORDER BY p.created_at DESC,p.id DESC`,
-        values,
-      );
-      while (!res.destroyed) {
-        const {
-          rows,
-        }: {
-          rows: {
-            order_id: string;
-            name: string;
-            amount: string;
-            currency: string;
-            status: string;
-            created_at: Date;
-          }[];
-        } = await client.query("FETCH FORWARD 1000 FROM payment_export");
-        if (!rows.length) break;
-        for (const p of rows) {
-          if (res.destroyed) break;
-          if (
-            !res.write(
-              [
-                p.order_id,
-                p.name,
-                p.amount,
-                p.currency,
-                p.status,
-                p.created_at.toISOString(),
-              ]
-                .map(csv)
-                .join(",") + "\n",
-            )
-          )
-            await new Promise<void>((resolve) => {
-              const done = () => {
-                res.off("drain", done);
-                res.off("close", done);
-                resolve();
-              };
-              res.once("drain", done);
-              res.once("close", done);
-            });
-        }
-      }
-      await client.query("COMMIT");
-      res.end();
-    } catch (e) {
-      await client.query("ROLLBACK");
-      res.destroy();
-    } finally {
-      client.release();
-    }
+    return exportPayments(query, res);
   }
   @Get("admin/setup") async setup(@Req() req: Request) {
     owner(req);
@@ -357,23 +243,7 @@ class GatewayController {
     @Param("id") id: string,
   ) {
     owner(req);
-    const { rows } = await db.query(
-      `WITH target AS (
-        SELECT d.id FROM webhook_deliveries d JOIN apps a ON a.id=d.app_id
-        WHERE d.id=$1 AND a.deleted_at IS NULL FOR SHARE OF a
-      )
-      UPDATE webhook_deliveries SET state='PENDING',attempts=0,next_attempt_at=now(),last_error=NULL
-      WHERE id IN (SELECT id FROM target) AND (lease_until IS NULL OR lease_until<now())
-      RETURNING payment_id`,
-      [uuid(id)],
-    );
-    if (!rows[0])
-      throw new ConflictException("Delivery unavailable or in progress");
-    await event(rows[0].payment_id, "webhook.resend_requested", {
-      deliveryId: id,
-    });
-    await auditLog("delivery.resend", { deliveryId: id });
-    return { queued: true };
+    return requestWebhookResend(uuid(id));
   }
   @Get("admin/mcp-tokens") async tokens(@Req() req: Request) {
     owner(req);
@@ -432,14 +302,7 @@ class GatewayController {
     @Param("id") id: string,
   ) {
     owner(req);
-    const key = generateAppKey();
-    const { rows } = await db.query(
-      "UPDATE apps SET key_hash=$2,key_prefix=$3,active=true,mcp_sealed_key=NULL WHERE id=$1 AND deleted_at IS NULL RETURNING id,name,key_prefix,active,created_at",
-      [uuid(id), hash(key), key.slice(0, 11)],
-    );
-    if (!rows[0]) throw new NotFoundException();
-    await auditLog("app.key_rotated", { appId: id });
-    return { ...rows[0], key };
+    return rotateAppKey(uuid(id));
   }
   @Get("admin/webhook-hosts") async webhookHosts(@Req() req: Request) {
     owner(req);
@@ -465,44 +328,19 @@ class GatewayController {
     @Body() body: { url?: unknown },
   ) {
     owner(req);
-    uuid(id);
-    const url = body?.url === "" ? null : await approveWebhookUrl(body?.url);
-    const secret = url ? generateWebhookSecret() : null;
-    const { rows } = await db.query(
-      `UPDATE apps SET webhook_url=$2,webhook_secret=$3,mcp_webhook_claim_until=NULL,
-         mcp_webhook_locked=true WHERE id=$1 AND deleted_at IS NULL RETURNING id,webhook_url`,
-      [id, url, secret ? seal(secret) : null],
-    );
-    if (!rows[0]) throw new NotFoundException();
-    await auditLog("app.webhook_updated", { appId: id, url });
-    return { ...rows[0], secret };
+    return configureAppWebhook(uuid(id), body?.url);
   }
   @Get("public/checkout/:token") async publicCheckout(
     @Param("token") token: string,
   ) {
-    if (!/^[a-f0-9]{64}$/.test(token)) throw new NotFoundException();
-    const {
-      rows: [payment],
-    } = await db.query(
-      `SELECT p.order_id,p.amount,p.currency,p.status,CASE WHEN LEAST(p.checkout_expires_at,p.created_at+interval '15 minutes')>now() AND p.status IN ('CREATING','PENDING') THEN p.qr ELSE NULL END AS qr,p.description,LEAST(p.checkout_expires_at,p.created_at+interval '15 minutes') AS checkout_expires_at,a.name AS app_name FROM payments p JOIN apps a ON a.id=p.app_id WHERE p.checkout_token=$1`,
-      [token],
-    );
-    if (!payment) throw new NotFoundException();
-    return { ...payment, mode: providerMode() };
+    return { ...await publicCheckout(token), mode: providerMode() };
   }
   @Post("admin/apps") async createApp(
     @Req() req: Request,
     @Body() body: { name?: unknown },
   ) {
     owner(req);
-    const name = applicationName(body?.name);
-    const key = generateAppKey();
-    const { rows } = await db.query(
-      "INSERT INTO apps(id,name,key_hash,key_prefix) VALUES($1,$2,$3,$4) RETURNING id,name,key_prefix,active,created_at",
-      [randomUUID(), name, hash(key), key.slice(0, 11)],
-    );
-    await auditLog("app.created", { appId: rows[0].id, name: rows[0].name });
-    return { ...rows[0], key };
+    return createApplication(body?.name);
   }
   @Delete("admin/apps/:id") async removeApp(
     @Req() req: Request,
@@ -517,125 +355,14 @@ class GatewayController {
     @Param("id") id: string,
   ) {
     owner(req);
-    const result = await db.query(
-      `UPDATE apps SET active=false,mcp_sealed_key=NULL,mcp_webhook_claim_until=NULL,
-         mcp_webhook_locked=true WHERE id=$1 AND deleted_at IS NULL RETURNING id`,
-      [uuid(id)],
-    );
-    if (!result.rowCount) throw new NotFoundException();
-    await auditLog("app.revoked", { appId: id });
-    return { revoked: true };
+    return revokeAppKey(uuid(id));
   }
   @Post("v1/payments") async createPayment(
     @Req() req: Request,
     @Body() body: Record<string, unknown>,
   ) {
     const appId = await appAuth(req);
-    const input = paymentInput(body);
-    if (
-      process.env.NODE_ENV === "production" &&
-      (!publicHttpsOrigin(process.env.PUBLIC_API_URL) ||
-        !publicHttpsOrigin(process.env.CHECKOUT_ORIGIN))
-    )
-      throw new ServiceUnavailableException(
-        "Configure your real HTTPS API and checkout origins before creating payments",
-      );
-    const sdk = provider();
-    let id = randomUUID();
-    const { rows } = await db.query(
-      // Revalidate the key under a shared lock so a concurrent deletion cannot miss this payment.
-      `WITH authorized AS (
-        SELECT id FROM apps WHERE id=$2 AND active AND key_hash=$7 AND deleted_at IS NULL FOR SHARE
-      ), created AS (
-        INSERT INTO payments(id,app_id,order_id,amount,description,checkout_token,dispatch_pending)
-        SELECT $1,id,$3,$4,$5,$6,true FROM authorized
-        ON CONFLICT(app_id,order_id) DO NOTHING RETURNING id,amount,currency
-      )
-      INSERT INTO payment_events(id,payment_id,kind,data)
-      SELECT gen_random_uuid(),id,'payment.created',jsonb_build_object('amount',amount,'currency',currency)
-      FROM created RETURNING payment_id`,
-      [
-        id,
-        appId,
-        input.orderId,
-        input.amount,
-        input.description,
-        randomBytes(32).toString("hex"),
-        appKeyHash(req),
-      ],
-    );
-    if (!rows[0]) {
-      const {
-        rows: [existing],
-      } = await db.query(
-        `SELECT p.* FROM payments p JOIN apps a ON a.id=p.app_id
-         WHERE p.app_id=$1 AND p.order_id=$2 AND a.active AND a.key_hash=$3 AND a.deleted_at IS NULL`,
-        [appId, input.orderId, appKeyHash(req)],
-      );
-      if (!existing) throw new UnauthorizedException();
-      assertSame(existing, input);
-      if (!existing.dispatch_pending) return checkout(existing);
-      id = existing.id;
-    }
-    // Consume the right to dispatch exactly once, atomically with its audit
-    // event. After commit even a crash before the network call is ambiguous.
-    const claim = await db.query(
-      `WITH started AS (
-        UPDATE payments SET dispatch_pending=false,next_check_at=now()+interval '30 seconds'
-        WHERE id=$1 AND app_id=$2 AND status='CREATING' AND dispatch_pending
-          AND next_check_at>now() AND checkout_expires_at>now()
-          AND EXISTS(SELECT 1 FROM apps WHERE id=$2 AND active AND key_hash=$3 AND deleted_at IS NULL FOR SHARE)
-        RETURNING id
-      )
-      INSERT INTO payment_events(id,payment_id,kind)
-      SELECT gen_random_uuid(),id,'provider.create_started' FROM started`,
-      [id, appId, appKeyHash(req)],
-    );
-    if (!claim.rowCount) return checkout(await find(id, appId));
-    // Preserve CREATING after an ambiguous failure: generating another order could charge twice.
-    const result = await upstream(() =>
-      sdk.pay({
-        orderId: providerReference(id),
-        amount: input.amount,
-        currency: "MMK",
-        customMessage: input.description,
-        callbackUrl: `${process.env.PUBLIC_API_URL}/webhooks/mmpay`,
-      }),
-    ).catch(async (error) => {
-      await event(id, "provider.create_failed", {
-        message: "Provider request failed; reconciliation scheduled",
-      });
-      await db.query(
-        "UPDATE payments SET last_error='Creation outcome unknown; reconciliation scheduled' WHERE id=$1",
-        [id],
-      );
-      throw error;
-    });
-    if (
-      result.orderId !== providerReference(id) ||
-      Number(result.amount) !== input.amount ||
-      !result.qr
-    ) {
-      await event(id, "provider.create_failed", {
-        message: "Invalid provider response; reconciliation scheduled",
-      });
-      await db.query(
-        "UPDATE payments SET last_error='Invalid creation response; reconciliation scheduled' WHERE id=$1",
-        [id],
-      );
-      throw new ServiceUnavailableException(
-        "Invalid provider response; reconcile this payment",
-      );
-    }
-    await db.query(
-      "UPDATE payments SET qr=$2,status=CASE WHEN status='CREATING' THEN 'PENDING' ELSE status END,updated_at=now() WHERE id=$1",
-      [id, result.qr],
-    );
-    await event(id, "provider.create_completed", {
-      status: result.status,
-      vendorQrRefId: result.vendorQrRefId,
-    });
-    return checkout(await find(id, appId));
+    return createPayment(appId, appKeyHash(req), body);
   }
   @Get("v1/payments/:id") async getPayment(
     @Req() req: Request,

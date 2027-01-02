@@ -33,7 +33,11 @@ export function paymentDetailReader(
       publish({ ...payment, qr: undefined, sync: "unavailable" });
       if (provider) throw error;
     } finally {
-      if (request === revision) refreshing = false;
+      if (provider && request === revision) {
+        // A list request started mid-check may still carry the previous QR.
+        revision++;
+        refreshing = false;
+      }
     }
   }
 

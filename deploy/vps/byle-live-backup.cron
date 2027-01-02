@@ -1,0 +1,3 @@
+# Live runs independently of the retired workspace.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+37 3 * * * root /usr/local/sbin/byle-live-backup.sh >> /var/log/byle-live-backup.log 2>&1

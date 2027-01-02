@@ -10,25 +10,11 @@ import {
 import { randomBytes, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { auditLog } from "./audit";
-import { db } from "./db";
+import { db, transaction } from "./db";
 import { providerMode } from "./provider";
 import { hash } from "./rules";
-import { seal, unseal } from "./webhooks";
-
-export async function transaction<T>(run: (client: PoolClient) => Promise<T>) {
-  const client = await db.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await run(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
-}
+import { unseal } from "./webhooks";
+import { applicationName, insertApplication, lockApplicationDirectory } from "./applications";
 
 export async function listMcpTokens() {
   const { rows } = await db.query(
@@ -81,16 +67,6 @@ export async function mcpAccess(token: unknown, client?: PoolClient) {
   return { tokenId: rows[0].id as string, environment, webhooks: rows[0].webhooks === true };
 }
 
-export function applicationName(value: unknown) {
-  if (typeof value !== "string" || !value.trim() || value.length > 60 || /[\x00-\x1f\x7f]/.test(value))
-    throw new BadRequestException("App name must be 1–60 characters");
-  return value.trim();
-}
-
-export function generateAppKey() {
-  return "bg_" + randomBytes(32).toString("hex");
-}
-
 export const claimable = `(mcp_sealed_key IS NOT NULL AND active AND deleted_at IS NULL
   AND created_at>clock_timestamp()-interval '1 hour')`;
 
@@ -108,7 +84,7 @@ export function createMcpApplication(token: unknown, body: Record<string, unknow
       throw new BadRequestException("Invalid application request or environment");
 
     // Serialize creations across this workspace, including different MCP tokens.
-    await client.query("SELECT pg_advisory_xact_lock(24897103)");
+    await lockApplicationDirectory(client);
     await client.query("UPDATE mcp_tokens SET last_used_at=now() WHERE id=$1", [tokenId]);
     const requestHash = hash(request);
     const { rows: [prior] } = await client.query(
@@ -121,27 +97,14 @@ export function createMcpApplication(token: unknown, body: Record<string, unknow
         throw new ConflictException("The creation request conflicts with an existing record");
       return { id: prior.id, keyPrefix: prior.key_prefix, keyClaimable: prior.key_claimable, environment };
     }
-    const duplicate = await client.query(
-      "SELECT 1 FROM apps WHERE deleted_at IS NULL AND lower(name)=lower($1) LIMIT 1",
-      [name],
-    );
-    if (duplicate.rowCount) throw new ConflictException("Application already exists");
     const quota = await client.query(
       "SELECT 1 FROM apps WHERE mcp_token_id=$1 AND created_at>now()-interval '24 hours' OFFSET 19 LIMIT 1",
       [tokenId],
     );
     if (quota.rowCount) throw new HttpException("Application limit reached", HttpStatus.TOO_MANY_REQUESTS);
 
-    const id = randomUUID();
-    const key = generateAppKey();
-    const keyPrefix = key.slice(0, 11);
-    await client.query(
-      `INSERT INTO apps(id,name,key_hash,key_prefix,mcp_token_id,mcp_request_hash,mcp_sealed_key)
-       VALUES($1,$2,$3,$4,$5,$6,$7)`,
-      [id, name, hash(key), keyPrefix, tokenId, requestHash, seal(key)],
-    );
-    await auditLog("app.created", { appId: id, name, source: "mcp", tokenId }, client);
-    return { id, keyPrefix, keyClaimable: true, environment };
+    const app = await insertApplication(client, name, { tokenId, requestHash });
+    return { id: app.id, keyPrefix: app.key_prefix, keyClaimable: true, environment };
   });
 }
 

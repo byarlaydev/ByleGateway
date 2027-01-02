@@ -5,6 +5,9 @@ import { webhookClaimable } from "./mcp-webhooks";
 import { checkout, uuid } from "./payments";
 
 export function reportFilters(q: Record<string, string>) {
+  if ([q.days, q.page, q.limit, q.app, q.search, q.status, q.attention]
+    .some(field => field !== undefined && typeof field !== "string"))
+    throw new BadRequestException("Use each report filter once");
   const days = Number(q.days || 7),
     page = Number(q.page || 1),
     limit = Number(q.limit || 25);

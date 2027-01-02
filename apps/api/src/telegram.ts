@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ServiceUnavailableException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { auditLog } from "./audit";
-import { db } from "./db";
+import { db, transaction } from "./db";
 import { providerMode } from "./provider";
 import { isBotToken, isChatId, sendTelegram } from "./telegram-transport";
 import { seal, unseal } from "./webhooks";
@@ -43,16 +43,15 @@ export async function saveTelegram(body: Record<string, unknown>, disconnect = f
     if ((body.token !== undefined && typeof body.token !== "string") || (token && !isBotToken(token)))
       throw new BadRequestException("Enter a valid Telegram bot token.");
   }
-  const client = await db.connect();
-  try {
-    await client.query("BEGIN");
+  await transaction(async (client) => {
     const { rows: [old] } = await client.query("SELECT * FROM telegram_settings WHERE id=1 FOR UPDATE");
     if (old.version !== body.version) throw new ConflictException(changed);
     if (!disconnect && !token && !old.token_sealed) throw new BadRequestException("Enter a Telegram bot token.");
     const enabled = !disconnect && body.enabled === true;
     const sealed = disconnect ? null : token ? seal(token) : old.token_sealed;
     await client.query(`UPDATE telegram_settings SET version=version+1,enabled=$1,chat_id=$2,
-        token_sealed=$3,statuses=$4,retry_at=NULL WHERE id=1`,
+        token_sealed=$3,statuses=$4,
+        retry_at=CASE WHEN token_sealed=$3 THEN retry_at ELSE NULL END WHERE id=1`,
       [enabled, disconnect ? null : chat, sealed, statuses]);
     // Never send an old payment to a replacement recipient. A paused queue
     // stays cancelled even if the same bot is subsequently reconnected.
@@ -62,19 +61,21 @@ export async function saveTelegram(body: Record<string, unknown>, disconnect = f
       FROM payment_events e WHERE e.id=d.event_id AND d.state='PENDING' AND d.settings_version=$4`,
       [old.version + 1, keep, statuses, old.version]);
     await auditLog(disconnect ? "telegram.disconnected" : "telegram.configured", { enabled, statuses }, client);
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
   return telegramSettings();
 }
 
 function readToken(value: string) {
   try { return unseal(value); }
   catch { throw new ServiceUnavailableException("Save the Telegram bot token again."); }
+}
+
+// Telegram throttles both the test button and the queue. Scope the hold
+// to the bot that received it, including across edits to its filters.
+async function holdTelegram(sealed: string, seconds?: number) {
+  if (!seconds) return;
+  await db.query(`UPDATE telegram_settings SET retry_at=GREATEST(retry_at,now()+make_interval(secs=>$1))
+    WHERE id=1 AND token_sealed=$2`, [seconds, sealed]);
 }
 
 export async function testTelegram(version: unknown, send = sendTelegram) {
@@ -86,6 +87,7 @@ export async function testTelegram(version: unknown, send = sendTelegram) {
   if (!settings) throw new ConflictException("Check the saved settings and wait before testing again.");
   const result = await send(readToken(settings.token_sealed), settings.chat_id,
     "Byle Gateway · Test message\nTelegram is connected. No payment was made.");
+  if (!result.ok) await holdTelegram(settings.token_sealed, result.retryAfter);
   await auditLog("telegram.test", { delivered: result.ok });
   if (!result.ok) throw new ServiceUnavailableException(result.reason);
   return { delivered: true };
@@ -135,7 +137,7 @@ export async function deliverTelegram(send = sendTelegram) {
       ORDER BY d.next_attempt_at,e.created_at LIMIT 1 FOR UPDATE OF d SKIP LOCKED
     )
     UPDATE telegram_deliveries d SET lease_id=$1,lease_until=now()+interval '60 seconds'
-    FROM due WHERE d.event_id=due.event_id RETURNING due.*,d.attempts,d.settings_version`, [lease]);
+    FROM due WHERE d.event_id=due.event_id RETURNING due.*,d.attempts`, [lease]);
   if (!job) return;
   let result;
   try {
@@ -145,8 +147,7 @@ export async function deliverTelegram(send = sendTelegram) {
   }
   const next = result.ok ? "DELIVERED" : result.retryable && job.attempts < 7 ? "PENDING" : "FAILED";
   const backoff = !result.ok && "retryAfter" in result ? result.retryAfter : undefined;
-  if (backoff) await db.query(`UPDATE telegram_settings SET retry_at=now()+make_interval(secs=>$1)
-    WHERE id=1 AND version=$2`, [backoff, job.settings_version]);
+  await holdTelegram(job.token_sealed, backoff);
   await db.query(`UPDATE telegram_deliveries SET state=$3,attempts=attempts+1,last_error=$4,
     delivered_at=CASE WHEN $3='DELIVERED' THEN now() ELSE NULL END,
     next_attempt_at=now()+make_interval(secs=>$5),lease_id=NULL,lease_until=NULL

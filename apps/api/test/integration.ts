@@ -43,6 +43,8 @@ async function run() {
     }
   >();
   let creates = 0;
+  let createReply: (record: { orderId: string }) => Promise<object> = async (record) => record;
+  let beforeLookupReply: ((orderId: string) => Promise<void>) | undefined;
   const appIds: string[] = [];
   const mock = createServer(async (req, res) => {
     let raw = "";
@@ -71,7 +73,7 @@ async function run() {
       };
       assert.match(body.orderId, /^[a-f0-9]{32}$/);
       records.set(body.orderId, record);
-      res.end(JSON.stringify(record));
+      res.end(JSON.stringify(await createReply(record)));
       return;
     }
     const record = records.get(body.orderId);
@@ -79,6 +81,7 @@ async function run() {
       res.writeHead(404).end("{}");
       return;
     }
+    await beforeLookupReply?.(body.orderId);
     res.end(JSON.stringify(record));
   });
   await new Promise<void>((resolve) => mock.listen(4401, "127.0.0.1", resolve));
@@ -198,6 +201,15 @@ async function run() {
     });
     assert.equal(b.status, 201);
     appIds.push(b.body.id);
+    // If the activity log is unavailable, a failed rotation must leave the
+    // working key intact. Otherwise the only copy of its replacement is lost.
+    await db.query("ALTER TABLE admin_audit ADD CONSTRAINT unavailable CHECK (action <> 'app.key_rotated')");
+    assert.equal((await request("/admin/apps/" + a.body.id + "/rotate-key", owner, "POST")).status, 500);
+    await db.query("ALTER TABLE admin_audit DROP CONSTRAINT unavailable");
+    assert.equal((await request("/v1/payments/" + a.body.id, a.body.key)).status, 404,
+      "existing key remains valid after failed rotation");
+    assert.equal((await request("/admin/apps", owner, "POST", { name: "  INTEGRATION check a " })).status, 409,
+      "an ambiguous app name would break app-specific reports");
     for (const [path, method] of [
       ["/admin/telegram", "GET"], ["/admin/telegram", "POST"],
       ["/admin/telegram", "DELETE"], ["/admin/telegram/test", "POST"],
@@ -225,6 +237,15 @@ async function run() {
     assert.equal((await removeApp()).status, 409, "pending payment blocks deletion");
     assert.equal(Date.parse(payment.checkout_expires_at) - Date.parse(payment.created_at), 15 * 60 * 1000);
     assert.ok(records.has(providerReference(payment.id)));
+    const merchant = () => request(`/v1/payments/${payment.id}`, a.body.key);
+    const hosted = () => request("/public/checkout/" + payment.checkout_url.split("/").pop(), "");
+    const qr = records.get(providerReference(payment.id))!.qr;
+    assert.equal((await merchant()).body.qr, qr);
+    assert.equal((await hosted()).body.qr, qr);
+    await db.query("UPDATE payments SET created_at=now()-interval '16 minutes' WHERE id=$1", [payment.id]);
+    assert.equal((await merchant()).body.qr, null);
+    assert.equal((await hosted()).body.qr, null);
+    await db.query("UPDATE payments SET created_at=$2 WHERE id=$1", [payment.id, payment.created_at]);
     assert.equal(
       (
         await request("/v1/payments", a.body.key, "POST", {
@@ -371,6 +392,11 @@ async function run() {
     );
     assert.equal(publicPayment.status, 200);
     assert.equal(publicPayment.body.amount, "25000");
+    assert.equal(publicPayment.body.qr, null);
+    assert.equal((await merchant()).body.qr, null);
+    assert.deepEqual(Object.keys(publicPayment.body).sort(), [
+      "amount", "app_name", "checkout_expires_at", "currency", "description", "mode", "order_id", "qr", "status",
+    ]);
     const {rows:[created]} = await db.query('SELECT created_at FROM payments WHERE id=$1',[payment.id]);
     assert.equal(Date.parse(publicPayment.body.checkout_expires_at)-new Date(created.created_at).getTime(),15*60000);
     await db.query("UPDATE payments SET created_at=now()-interval '16 minutes' WHERE id=$1",[payment.id]);
@@ -442,7 +468,35 @@ async function run() {
       ).rows[0].state,
       "DELIVERED",
     );
-    await request(`/admin/deliveries/${queued[0].id}/resend`, owner, "POST");
+    const resend = () => request(`/admin/deliveries/${queued[0].id}/resend`, owner, "POST");
+    const deliveryHistory = () => request(`/admin/payments/${payment.id}/events`);
+    const delivery = async () => (await deliveryHistory()).body.deliveries[0];
+    // A failed audit write must leave the prior delivery and timeline intact.
+    const originalHistory = (await deliveryHistory()).body;
+    await db.query("ALTER TABLE admin_audit ADD CONSTRAINT fail_resend CHECK(action<>'delivery.resend') NOT VALID");
+    assert.equal((await resend()).status, 500);
+    await db.query("ALTER TABLE admin_audit DROP CONSTRAINT fail_resend");
+    const unchanged = (await deliveryHistory()).body;
+    assert.deepEqual(unchanged.deliveries, originalHistory.deliveries);
+    assert.equal(unchanged.events.length, originalHistory.events.length);
+
+    // A timed-out worker can still return after the owner manually
+    // resends. Its completion must leave the fresh attempt untouched.
+    assert.equal((await resend()).status, 200);
+    const reset = await delivery();
+    assert.equal(reset.last_status, null);
+    assert.equal(reset.delivered_at, null);
+    const resendStatuses: number[] = [];
+    await tick(async () => {
+      resendStatuses.push((await resend()).status);
+      await db.query("UPDATE webhook_deliveries SET lease_until=now()-interval '1 minute' WHERE id=$1", [queued[0].id]);
+      resendStatuses.push((await resend()).status);
+      return 204;
+    });
+    assert.deepEqual(resendStatuses, [409, 200]);
+    const requeued = await delivery();
+    assert.equal(requeued.state, "PENDING");
+    assert.equal(requeued.attempts, 0);
     for (let i = 0; i < 10; i++) {
       await db.query(
         "UPDATE webhook_deliveries SET next_attempt_at=now() WHERE id=$1",
@@ -497,6 +551,22 @@ async function run() {
         .payments.length,
       1,
     );
+    // An invalid filter is not an export. A search value or unrelated query
+    // parameter can be private and should never be copied into the audit log.
+    const badExport = await request("/admin/payments/export?days=5");
+    assert.equal(badExport.status, 400);
+    assert.equal((await request("/admin/payments/export?app=all&app=other")).status, 400);
+    assert.equal((await request("/admin/overview?search=first&search=second")).status, 400);
+    const privateCsv = await fetch(
+      "http://127.0.0.1:4402/admin/payments/export?search=private-query&extra=private-parameter",
+      { headers: { Authorization: "Bearer " + owner } },
+    );
+    assert.equal(privateCsv.status, 200);
+    await privateCsv.text();
+    const exports = (await request("/admin/audit")).body.entries
+      .filter((entry: { action: string }) => entry.action === "payments.exported");
+    assert.equal(exports.length, 1);
+    assert.doesNotMatch(JSON.stringify(exports), /private-query|private-parameter/);
     const csv = await fetch(
       `http://127.0.0.1:4402/admin/payments/export?app=${a.body.id}`,
       { headers: { Authorization: `Bearer ${owner}` } },
@@ -647,6 +717,84 @@ async function run() {
       "UPDATE payments SET status='FAILED' WHERE app_id=$1 AND order_id='creating-test'",
       [b.body.id],
     );
+    // A suspect creation response must never publish a QR or dispatch twice.
+    // Only the later authoritative lookup may establish the outcome.
+    for (const [order, change] of Object.entries({
+      currency: { currency: "USD" },
+      malformed: { qr: { data: "bad" } },
+      whitespace: { qr: "  " },
+      amount: { amount: [input.amount] },
+      decimal: { amount: input.amount + ".00000000000001" },
+      terminal: { status: "FAILED" },
+    })) {
+      createReply = async (record) => ({ ...record, ...change });
+      const before = creates;
+      assert.equal((await create(order)).status, 503, order);
+      const { body: retry } = await create(order);
+      assert.equal(retry.status, "CREATING");
+      assert.equal(retry.qr, null);
+      assert.equal(creates, before + 1);
+      const reference = providerReference(retry.id);
+      const record = records.get(reference)!;
+      const refresh = () => request(`/v1/payments/${retry.id}/refresh`, b.body.key, "POST");
+      if (order === "amount" || order === "decimal") {
+        records.set(reference, Object.assign({}, record, change));
+        assert.equal((await refresh()).status, 409);
+        records.set(reference, record);
+      }
+      record.status = "SUCCESS";
+      assert.equal((await refresh()).body.status, "SUCCESS");
+    }
+    // A verified callback can finish while the create response is in flight.
+    // Neither a late QR nor an ambiguous failure should overwrite its result.
+    for (const lateQr of ["STALE_CREATE_QR", null]) {
+      const status = lateQr ? "PENDING" : "SUCCESS";
+      createReply = async (record) => {
+        Object.assign(records.get(record.orderId)!, { status, qr: "VERIFIED_QR" });
+        const body = { orderId: record.orderId, status };
+        const nonce = Date.now().toString();
+        const signature = createHmac("sha256", secret).update(nonce + "." + JSON.stringify(body)).digest("hex");
+        const callback = await request("/webhooks/mmpay", "", "POST", body, {
+          "x-mmpay-nonce": nonce, "x-mmpay-signature": signature,
+        });
+        assert.equal(callback.status, 200);
+        return { ...record, status: "PENDING", qr: lateQr };
+      };
+      const { body: settled } = await create(lateQr ? "late-qr" : "late-error");
+      assert.equal(settled.status, status);
+      assert.equal(settled.qr, lateQr ? "VERIFIED_QR" : null);
+      assert.equal(settled.last_error, null);
+      records.get(providerReference(settled.id))!.status = "SUCCESS";
+      assert.equal((await request(`/v1/payments/${settled.id}/refresh`, b.body.key, "POST")).body.qr, null);
+    }
+    // Simulate another worker reclaiming the payment while the first is
+    // waiting for its provider response. Neither result may clear its lease.
+    createReply = async (record) => record;
+    for (const result of ["FAILED", "UNKNOWN"]) {
+      const { body: claimed } = await create("stale-" + result);
+      const reference = providerReference(claimed.id);
+      const current = () => request(`/v1/payments/${claimed.id}`, b.body.key);
+      const refresh = () => request(`/v1/payments/${claimed.id}/refresh`, b.body.key, "POST");
+      const record = records.get(reference)!;
+      record.status = result;
+      await db.query("UPDATE payments SET next_check_at=now() WHERE id=$1", [claimed.id]);
+      let reclaimed = false;
+      beforeLookupReply = async (orderId) => {
+        if (orderId !== reference) return;
+        reclaimed = true;
+        await db.query("UPDATE payments SET check_lease_until=now()+interval '2 minutes' WHERE id=$1", [claimed.id]);
+      };
+      await tick(async () => 204);
+      beforeLookupReply = undefined;
+      assert.ok(reclaimed);
+      const open = (await current()).body;
+      assert.equal(open.status, "PENDING");
+      assert.equal(open.check_attempts, 0);
+      assert.equal(open.last_error, null);
+      assert.ok(open.check_lease_until);
+      record.status = "SUCCESS";
+      assert.equal((await refresh()).body.status, "SUCCESS");
+    }
     const retries = await Promise.all([removeOther(), removeOther()]);
     assert.deepEqual(retries.map((result) => result.status).sort(), [200, 404]);
     assert.equal((await request(`/v1/payments/${other.body.id}`, b.body.key)).status, 401);

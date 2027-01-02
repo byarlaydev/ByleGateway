@@ -13,7 +13,12 @@ export async function auditLog(
 }
 export async function recentAudit(limit = 100) {
   const { rows } = await db.query(
-    "SELECT id,action,detail,created_at FROM admin_audit ORDER BY created_at DESC LIMIT $1",
+    // Redact older entries too, preserving the original audit records.
+    `SELECT id,action,CASE action
+       WHEN 'app.webhook_updated' THEN detail - 'url'
+       WHEN 'payments.exported' THEN detail - 'filters'
+       ELSE detail END AS detail,created_at
+     FROM admin_audit ORDER BY created_at DESC LIMIT $1`,
     [Math.min(Math.max(Number(limit) || 100, 1), 500)],
   );
   return rows;

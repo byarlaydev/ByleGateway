@@ -2,12 +2,11 @@ import {
   BadRequestException,
   ConflictException,
   NotFoundException,
-  ServiceUnavailableException,
 } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
-import { db } from "./db";
+import { db, transaction } from "./db";
 import { validTransition } from "./rules";
-import { provider, upstream, providerReference } from "./provider";
+import { provider, upstream, providerReference, validateProviderPayment } from "./provider";
 import { queueTelegram } from "./telegram";
 export const uuid = (id: string) => {
   if (
@@ -29,11 +28,38 @@ export async function event(
   );
   return id;
 }
+// A closed display window is not a final provider status. Every reader
+// may continue to report the status, but none should offer an unusable QR.
+function checkoutDisplay(payment: Record<string, any>) {
+  const deadline = Math.min(
+    new Date(payment.checkout_expires_at).getTime(),
+    new Date(payment.created_at).getTime() + 15 * 60_000,
+  );
+  const open = deadline > Date.now() && ["CREATING", "PENDING"].includes(payment.status);
+  return {
+    checkout_expires_at: new Date(deadline).toISOString(),
+    qr: open ? payment.qr : null,
+  };
+}
+
+export async function publicCheckout(token: string) {
+  if (!/^[a-f0-9]{64}$/.test(token)) throw new NotFoundException();
+  const { rows: [payment] } = await db.query(
+    `SELECT p.order_id,p.amount,p.currency,p.status,p.qr,p.description,
+            p.created_at,p.checkout_expires_at,a.name AS app_name
+     FROM payments p JOIN apps a ON a.id=p.app_id WHERE p.checkout_token=$1`,
+    [token],
+  );
+  if (!payment) throw new NotFoundException();
+  const { order_id, amount, currency, status, description, app_name } = payment;
+  return { order_id, amount, currency, status, description, app_name, ...checkoutDisplay(payment) };
+}
+
 export function checkout(payment: Record<string, any>) {
   const { checkout_token, dispatch_pending, callback_check_id, ...record } = payment;
   return {
     ...record,
-    checkout_expires_at: new Date(Math.min(new Date(payment.checkout_expires_at).getTime(), new Date(payment.created_at).getTime() + 15 * 60000)).toISOString(),
+    ...checkoutDisplay(payment),
     checkout_url: checkout_token
       ? `${(process.env.CHECKOUT_ORIGIN || "http://127.0.0.1:3000").replace(/\/$/, "")}/checkout/${checkout_token}`
       : null,
@@ -93,7 +119,8 @@ export async function reconcileCallback(id: string) {
   // failed lookup leaves work even for an old SUCCESS that may be refunded.
   const { rows: [payment] } = await db.query<PaymentRef>(
     `WITH queued AS (
-       UPDATE payments SET callback_check_id=gen_random_uuid(),next_check_at=now()+interval '30 seconds'
+       UPDATE payments SET callback_check_id=gen_random_uuid(),check_lease_until=NULL,
+         next_check_at=now()+interval '30 seconds'
        WHERE id=$1 AND NOT dispatch_pending RETURNING id,amount,callback_check_id
      ), logged AS (
        INSERT INTO payment_events(id,payment_id,kind)
@@ -130,49 +157,37 @@ async function lookup(payment: PaymentRef) {
   const result = await upstream(() =>
     provider().get({ orderId: providerReference(payment.id), nonce: Date.now().toString() }),
   );
-  if (
-    ![
-      "PENDING",
-      "SUCCESS",
-      "FAILED",
-      "EXPIRED",
-      "CANCELLED",
-      "REFUNDED",
-    ].includes(result?.status)
-  )
-    throw new ServiceUnavailableException("Unknown provider payment status");
-  if (
-    !result ||
-    result.orderId !== providerReference(payment.id) ||
-    Number(result.amount) !== Number(payment.amount) ||
-    ("currency" in result && result.currency !== "MMK")
-  )
-    throw new ConflictException("Provider payment details do not match");
-  // A malformed QR must fail only this lookup, before building the SQL batch.
-  if (result.qr != null && (typeof result.qr !== "string" || /[\u0000\uD800-\uDFFF]/u.test(result.qr)))
-    throw new ServiceUnavailableException("Invalid provider payment QR");
-  return { id: payment.id, status: result.status, qr: result.qr || null, callback_check_id: payment.callback_check_id };
+  return { id: payment.id, ...validateProviderPayment(payment, result), callback_check_id: payment.callback_check_id };
 }
 
 type Observation = {
   id: string; status: string; qr: string | null;
-  callback_check_id?: string | null; dispatch_pending?: boolean;
+  callback_check_id?: string | null; dispatch_pending?: boolean; lease?: string;
 };
 
-// The lease already returned the immutable amount and ID. Keep network calls
-// outside the transaction and isolate a failed lookup from successful ones.
-export async function reconcileClaimed(payments: PaymentRef[]) {
+// Own the claim and both completion paths together. Keep the lease as text
+// throughout the round trip so PostgreSQL microseconds survive JS conversion.
+export async function reconcileDuePayments() {
+  const { rows: payments } = await db.query<PaymentRef & { lease: string }>(
+    `UPDATE payments SET check_lease_until=now()+interval '90 seconds' WHERE id IN (
+       SELECT id FROM payments WHERE next_check_at<=now()
+         AND (check_lease_until IS NULL OR check_lease_until<now())
+         AND (callback_check_id IS NOT NULL OR (status IN ('CREATING','PENDING')
+              AND (dispatch_pending OR created_at>now()-interval '7 days')))
+       ORDER BY next_check_at LIMIT 5 FOR UPDATE SKIP LOCKED
+     ) RETURNING id,amount,dispatch_pending,callback_check_id,check_lease_until::text AS lease`,
+  );
   // Never call pay from a worker. Unclaimed reservations past the grace
   // period can safely fail locally. Dispatched requests get lookup only.
   const results = await Promise.allSettled(payments.map(p => p.dispatch_pending
     ? { id: p.id, status: "FAILED", qr: null, dispatch_pending: true }
     : lookup(p)));
   const observations: Observation[] = [];
-  const failures: {id: string; message: string; callback_check_id?: string | null}[] = [];
+  const failures: {id: string; message: string; lease: string; callback_check_id?: string | null}[] = [];
   results.forEach((result, i) => {
-    if (result.status === "fulfilled") observations.push(result.value);
-    else failures.push({ id: payments[i].id, message: failureMessage(result.reason),
-      callback_check_id: payments[i].callback_check_id });
+    const { id, lease, callback_check_id } = payments[i];
+    if (result.status === "fulfilled") observations.push({ ...result.value, lease });
+    else failures.push({ id, lease, callback_check_id, message: failureMessage(result.reason) });
   });
   if (observations.length) await applyObservations(observations);
   if (failures.length) {
@@ -182,8 +197,8 @@ export async function reconcileClaimed(payments: PaymentRef[]) {
           last_error='Provider reconciliation failed; inspect merchant portal',last_checked_at=now(),
           next_check_at=now()+make_interval(secs=>LEAST(3600,30*power(2,LEAST(check_attempts,7)))::int),
           check_lease_until=NULL
-        FROM jsonb_to_recordset($1) f(id uuid,message text,callback_check_id uuid)
-        WHERE p.id=f.id AND p.check_lease_until IS NOT NULL
+        FROM jsonb_to_recordset($1) f(id uuid,message text,callback_check_id uuid,lease timestamptz)
+        WHERE p.id=f.id AND p.check_lease_until=f.lease
           AND p.callback_check_id IS NOT DISTINCT FROM f.callback_check_id
           AND (p.status IN ('CREATING','PENDING') OR p.callback_check_id IS NOT NULL)
         RETURNING p.id,f.message
@@ -196,21 +211,22 @@ export async function reconcileClaimed(payments: PaymentRef[]) {
 
 async function applyObservations(observations: Observation[]) {
   const byId = new Map(observations.map(result => [result.id, result]));
-  const client = await db.connect();
-  try {
-    await client.query("BEGIN");
+  return transaction(async (client) => {
     // Callbacks may have settled any payment during the network lookup. Lock
     // in a consistent order and re-evaluate transitions against current state.
-    const { rows: current } = await client.query<Payment>(
-      "SELECT id,app_id,order_id,status,currency,amount,dispatch_pending FROM payments WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+    const { rows: current } = await client.query<Payment & { lease: string | null }>(
+      `SELECT id,app_id,status,dispatch_pending,check_lease_until::text AS lease
+       FROM payments WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
       [[...byId.keys()]],
     );
     if (current.length !== byId.size) throw new NotFoundException("Payment not found");
     // A local failure/cancellation is valid only while nobody has claimed
     // dispatch. The same payment lock guards the claim in createPayment.
-    const updates = current.filter(payment =>
-      !byId.get(payment.id)!.dispatch_pending || (payment.dispatch_pending && payment.status === "CREATING")
-    ).map(payment => {
+    const updates = current.filter(payment => {
+      const result = byId.get(payment.id)!;
+      if (result.lease && result.lease !== payment.lease) return false;
+      return !result.dispatch_pending || (payment.dispatch_pending && payment.status === "CREATING");
+    }).map(payment => {
       const result = byId.get(payment.id)!;
       const accepted = validTransition(payment.status, result.status);
       return { ...result, accepted, previous: payment.status, appId: payment.app_id };
@@ -265,12 +281,6 @@ async function applyObservations(observations: Observation[]) {
         `, [changes.map(e => e.app_id), JSON.stringify(changes), new Date().toISOString()]);
       }
     }
-    await client.query("COMMIT");
     return rows;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
 }

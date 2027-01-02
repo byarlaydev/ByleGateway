@@ -8,7 +8,8 @@ import {
 } from "@nestjs/common";
 import type { PoolClient } from "pg";
 import { auditLog } from "./audit";
-import { mcpAccess, transaction } from "./mcp-apps";
+import { transaction } from "./db";
+import { mcpAccess } from "./mcp-apps";
 import { uuid } from "./payments";
 import { hash } from "./rules";
 import { normalizeWebhookHost, webhookAddresses, webhookHostAllowed } from "./webhook-hosts";

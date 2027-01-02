@@ -137,3 +137,23 @@ For production, use the same command with `-p byle-production -f compose.product
 Run `./node_modules/.bin/tsx tests/sso.integration.ts` against a disposable local migration database to check ticket expiry, concurrent redemption, MFA revision and logout. `tests/sso-browser.cjs` is an optional Chrome test for two local web services with synthetic credentials. It requires Playwright and a loopback-only backchannel. Start the Sandbox web process with `node -r ./tests/sso-backchannel.cjs node_modules/next/dist/bin/next start apps/web --hostname 127.0.0.1 --port 3000` and its API at `http://127.0.0.1:4000`. Set `SSO_START_LIVE=1` to reverse the test direction.
 
 Local automated tests use a real PostgreSQL instance and an isolated schema, plus a mock provider and injected webhook sender. They verify application behavior without a real merchant transaction. The security unit tests verify signatures, encryption tampering, URL allowlists, and blocked network ranges. They do not prove remote TLS issuance or actual recipient/provider reachability. Complete a merchant-sandbox checkout and app fulfillment, then a controlled live transaction, before production use. Deployment needs your real domains, merchant credentials, and secure offsite backup destination.
+
+## Live VPS backup and recovery
+
+The live Compose project is `byle-live`. The older `byle-production` project has a separate database and its legacy dump cannot recover Live. Install `deploy/vps/byle-live-backup.sh` as `/usr/local/sbin/byle-live-backup.sh` (root, 0700) and `deploy/vps/byle-live-backup.cron` as `/etc/cron.d/byle-live-backup` (root, 0644). Provision a random 32-byte hex passphrase once in `/root/.byle-live-backup.key` (root, 0600). Escrow it separately from the archives. Never overwrite an existing key.
+
+At 03:37 server time the job streams a custom PostgreSQL dump into GnuPG and verifies the full decrypted archive before publishing it under `/root/backups/byle-live/`. It prunes only its own live archives older than 14 full days. Check `/var/log/byle-live-backup.log` for successful runs. Arrange a separate off-site copy of the encrypted archives.
+
+For a restore drill, set `archive` to the selected live file and `test_container` to an isolated empty PostgreSQL 17 fixture, with no production volume or network access. From a root shell run
+
+```bash
+set -o pipefail
+gpg --no-options --homedir /root/backups/byle-live/gnupg --batch --pinentry-mode loopback --no-symkey-cache --passphrase-file /root/.byle-live-backup.key --decrypt "$archive" |
+  docker exec -i "$test_container" pg_restore --exit-on-error --no-owner --no-acl -U postgres -d postgres
+```
+
+Confirm the expected migration version, tables and row counts in the fixture before disposing of it. Keep provider, webhook and notification workers disconnected from all restore fixtures.
+
+## Regression checks in a disposable environment
+
+Use a private, empty PostgreSQL instance and synthetic credentials. Run `npm test`, `npm run typecheck`, `npm run test:integration -w apps/api`, `npm run test:owner -w apps/api`, `npm run test:reports -w apps/api`, `npm run test:telegram -w apps/api` and `npx tsx tests/sso.integration.ts`. After `npm run build`, run `node tests/sso-browser.cjs` with local Chrome and Playwright installed. The owner test verifies concurrent recovery-code consumption and cooldown recovery. The HTTP tests include failure of the activity log during app key rotation and webhook resend.

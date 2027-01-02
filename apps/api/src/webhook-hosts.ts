@@ -4,7 +4,7 @@ import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import { domainToASCII } from "node:url";
 import { auditLog } from "./audit";
-import { db } from "./db";
+import { db, transaction } from "./db";
 
 function environmentHosts() {
   return new Set((process.env.WEBHOOK_ALLOWED_HOSTS || "")
@@ -71,9 +71,7 @@ export async function changeWebhookHost(action: "add" | "remove", value: unknown
     throw new ConflictException("This hostname is managed by the server configuration.");
   // A broken DNS record must never prevent removal.
   if (action === "add") await webhookAddresses(hostname);
-  const client = await db.connect();
-  try {
-    await client.query("BEGIN");
+  return transaction(async (client) => {
     if (action === "add") {
       const result = await client.query(
         "INSERT INTO webhook_hosts(hostname) VALUES($1) ON CONFLICT DO NOTHING", [hostname],
@@ -84,15 +82,8 @@ export async function changeWebhookHost(action: "add" | "remove", value: unknown
       if (!result.rowCount) throw new NotFoundException("This hostname is no longer on the allowlist.");
     }
     await auditLog(action === "add" ? "webhook_host.added" : "webhook_host.removed", { hostname }, client);
-    const result = await listWebhookHosts(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+    return listWebhookHosts(client);
+  });
 }
 
 const blocked = new BlockList();
